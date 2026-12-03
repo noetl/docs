@@ -94,6 +94,11 @@ const config: Config = {
           label: 'Examples',
         },
         {
+          href: 'https://book.noetl.dev',
+          label: 'Book',
+          position: 'left',
+        },
+        {
           href: 'https://github.com/noetl/noetl',
           label: 'GitHub',
           position: 'right',
@@ -117,6 +122,10 @@ const config: Config = {
             {
               label: 'CLI Reference',
               to: '/docs/reference/noetl_cli_usage',
+            },
+            {
+              label: 'The NoETL Book',
+              href: 'https://book.noetl.dev',
             },
           ],
         },
