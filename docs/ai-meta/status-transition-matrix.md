@@ -139,6 +139,15 @@ Rules:
 
 ## Validation Against Current Code
 
+:::caution[Python-era file references]
+The files cited in this section (`noetl/core/status.py`, `noetl/worker/v2_worker_nats.py`,
+`noetl/core/dsl/v2/engine.py`, `noetl/server/api/...`) belonged to the Python platform, which
+noetl/noetl removed in `25bef859` (2026-08-30). Status handling now lives in the Rust
+[noetl/server](https://github.com/noetl/server) and [noetl/worker](https://github.com/noetl/worker).
+The target model above (ownership, terminal states, testing rules) still holds as a design.
+These findings have not been re-checked against the Rust code.
+:::
+
 ### Canonical execution vocabulary is split
 
 Current code in `noetl/core/status.py` defines canonical statuses including `STARTED`, `RUNNING`, `PAUSED`, `PENDING`, `FAILED`, and `COMPLETED`, but execution APIs also use `CANCELLED`.

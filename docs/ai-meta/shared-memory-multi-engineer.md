@@ -68,8 +68,8 @@ This turns memory loading and rule enforcement from manual steps into automatic 
 The `scripts/memory_add.sh` script generates filenames with second-precision timestamps:
 
 ```
-memory/inbox/2026/03/20260303-202428-noetl-issue-244-lease-expiry.md
-memory/inbox/2026/03/20260303-210250-issue-244-fix-started.md
+memory/archive/2026/03/20260303-202428-noetl-issue-244-lease-expiry.md
+memory/archive/2026/03/20260303-210250-issue-244-fix-started.md
 ```
 
 Two engineers creating entries simultaneously will always produce different filenames. Since each entry is a separate file in a date-partitioned directory, there are **zero merge conflicts on inbox writes**. This is the strongest property of the design.
@@ -194,8 +194,8 @@ In a memory entry:
 In a sync note:
 ```markdown
 ## Memory Entries
-- memory/inbox/2026/03/20260303-202428-noetl-issue-244-lease-expiry.md
-- memory/inbox/2026/03/20260303-210250-issue-244-fix-started.md
+- memory/archive/2026/03/20260303-202428-noetl-issue-244-lease-expiry.md
+- memory/archive/2026/03/20260303-210250-issue-244-fix-started.md
 ```
 
 ### Curate `current.md` periodically

@@ -56,14 +56,18 @@ ai-meta/
 │   ├── TEMPLATE.md                  #   structured sync note template
 │   └── issues/                      #   per-issue tracking docs
 │
-└── repos/                           # Git submodules (12 ecosystem repos)
-    ├── noetl/                       #   core Python engine
+└── repos/                           # Git submodules (38 in .gitmodules, 2026-12-04)
     ├── server/, worker/, gateway/   #   Rust services
     ├── cli/, tools/                 #   CLI and shared crates
+    ├── ehdb/, ehgraph/              #   event/graph storage engines
+    ├── catalog/, e2e/, doctor/      #   catalog, end-to-end fixtures, runtime doctor
     ├── ops/                         #   deployment automation
-    ├── docs/                        #   this documentation site
-    ├── gui/                         #   web UI
-    └── apt/, homebrew-tap/, noetl.io/
+    ├── docs/, book/                 #   this documentation site and the book
+    ├── gui/, travel/                #   web UI and the travel demo
+    ├── noetl/                       #   PyPI wrapper for the Rust CLI (Python platform retired 2026-08-30)
+    ├── signal-mesh/, quantum/       #   research repos
+    ├── apt/, homebrew-tap/, noetl.ai/
+    └── *-wiki/                      #   per-repo GitHub wikis
 ```
 
 ---

@@ -5,6 +5,10 @@ description: NoETL GUI prompt commands for catalog discovery, execution, diagnos
 
 # Terminal Console
 
+:::note
+Checked against noetl/gui v1.12.2 (`src/components/NoetlPrompt.tsx`, `src/main.tsx`).
+:::
+
 The NoETL GUI uses a terminal-style console as the primary navigation surface at the top of the authenticated app. The prompt shows the active runtime context and current workspace:
 
 ```text
@@ -24,7 +28,7 @@ The UI is split into two terminal-like windows:
 | Window | Purpose |
 |---|---|
 | Console window | Navigation, commands, execution launch, reports, diagnostics, and MCP-backed agent operations. |
-| View window | The regular GUI page for catalog, editor, execution observability, credentials, travel, or users. |
+| View window | The regular GUI page for catalog, editor, execution observability, EHDB records (`/ehdb`, from the side navigation only), credentials, travel, or users. All views except `travel` require the `admin` role (`main.tsx`). |
 
 Both windows can be hidden, shown, maximized, and resized. Hiding the console leaves the current view open; hiding the view leaves the console available as a command-only workspace.
 
@@ -36,7 +40,7 @@ Both windows can be hidden, shown, maximized, and resized. Hiding the console le
 | `context` | Show the active NoETL runtime mode, API base URL, and skip-auth setting. |
 | `menu` | Show clickable GUI navigation targets. |
 | `ls` | List the current workspace options, including views and contextual commands. |
-| `cd <view>` | Navigate to a view such as `catalog`, `editor`, `execution`, `credentials`, `travel`, or `users`. |
+| `cd <view>` | Navigate to a view: `catalog`, `editor`, `execution`, `credentials`, `travel` or `users`. The aliases `admin`, `build`, `observe`, `operate` and `secrets` map to `users`, `editor`, `execution`, `execution` and `credentials` (`ROUTES` / `ROUTE_ALIASES` in `NoetlPrompt.tsx`). |
 | `open <view&#124;execution_id>` | Open a view or execution detail page. |
 | `status` | Call the NoETL health endpoint and print the current server status. |
 | `playbooks [query]` | List registered playbooks, optionally filtered by path, name, or description. |
@@ -61,6 +65,8 @@ Both windows can be hidden, shown, maximized, and resized. Hiding the console le
 | `k8s deployments [namespace]` | Launch the registered Kubernetes runtime agent playbook and list deployments. |
 | `k8s services [namespace]` | Launch the registered Kubernetes runtime agent playbook and list services. |
 | `k8s logs <pod> [namespace] [container]` | Launch the registered Kubernetes runtime agent playbook and fetch recent pod logs. |
+| `kube …`, `kubectl …` | Aliases for `k8s …`. |
+| `travel <query>` | Run the travel agent playbook (`automation/agents/travel/runtime`) with a natural-language query; the result renders as a widget. |
 | `clear` | Clear the console history. |
 
 ## Scoped MCP Workspaces

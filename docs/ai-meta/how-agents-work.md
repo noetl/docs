@@ -6,6 +6,12 @@ description: How AI agents plan, execute, and remember — with the NoETL ai-met
 
 # How AI Agents Work (Instructions, Memory, Aggregation)
 
+:::note
+Submodule paths follow noetl/ai-meta `.gitmodules` as of 2026-12-04 (`8430d80`): `repos/gateway`,
+`repos/server`, `repos/worker`, `repos/cli`, `repos/docs` and so on. The older `repos/noetl-gateway`
+and `repos/noetl-server` names have been replaced.
+:::
+
 This guide explains how modern AI agents (Codex, Claude, and other LLM-powered assistants) work internally when they **plan and execute chains of tasks** in real engineering projects. We use the **NoETL ecosystem meta-repo** (`noetl/ai-meta`) as a concrete example of how to structure an agent-friendly project.
 
 > Repository: [github.com/noetl/ai-meta](https://github.com/noetl/ai-meta)
@@ -117,7 +123,7 @@ So the agent is “intelligent” because:
 
 Scenario: updating a workflow across submodules.
 
-- If CI fails in `repos/noetl-gateway` → prioritize fixing gateway workflow first.
+- If CI fails in `repos/gateway` → prioritize fixing gateway workflow first.
 - Else if server workflow differs → align server next.
 - Else → write sync note and bump submodule SHAs.
 
@@ -251,13 +257,13 @@ So agents need a deterministic method to compress the world into a small set of 
 - Summaries are “lossy compression” that preserves what the agent needs to act.
 
 **3) Prefer pointers (links/paths) over copying content**
-- Include `repos/noetl-gateway/.github/workflows/release.yml` as a **path pointer**
+- Include `repos/gateway/.github/workflows/release.yml` as a **path pointer**
 - Quote only the 10–30 lines that matter (the snippet that is being changed)
 - Pointers keep context small while remaining auditable and navigable.
 
 **4) Rehydrate context via search and retrieval**
 - If the plan needs more detail, the agent fetches more context:
-  - `rg "tag-and-bake" repos/noetl-gateway -n`
+  - `rg "tag-and-bake" repos/gateway -n`
   - search memory for “publish workflow”
   - read the latest sync note for “gateway release”
 - This is a *loop*: retrieve → pack → ask LLM → act → observe → retrieve more.
@@ -283,8 +289,8 @@ The agent would pack something like:
 - `AGENTS.md` (constraints)
 - `memory/current.md` (active priorities + known issues)
 - `sync/2026/03/20260303-...` (latest cross-repo note, if any)
-- snippet from `repos/noetl-gateway/.github/workflows/...`
-- snippet from `repos/noetl-server/.github/workflows/...`
+- snippet from `repos/gateway/.github/workflows/...`
+- snippet from `repos/server/.github/workflows/...`
 - last CI failure excerpt (if applicable)
 
 Then it calls the LLM to plan edits, executes them, and repeats as needed.
@@ -379,7 +385,7 @@ RAG inputs the agent would pack into context:
 2) `memory/current.md` (what’s active right now)  
 3) latest `memory/compactions/...` (recent decisions)  
 4) most recent `sync/...` note referencing publish/tag/bake  
-5) the relevant CI files inside `repos/noetl-gateway/.github/workflows/...`
+5) the relevant CI files inside `repos/gateway/.github/workflows/...`
 
 Then the LLM plans, and tools execute the plan.
 
@@ -590,7 +596,7 @@ User Goal  ───▶  │  - memory (current/timeline/compactions)  │
 
 Agent plan:
 
-1. Identify repos involved (`repos/noetl-gateway`, `repos/noetl-server`, `repos/docs`)
+1. Identify repos involved (`repos/gateway`, `repos/server`, `repos/docs`)
 2. Make code changes inside each submodule, open PRs
 3. After merges:
    - update submodule pointers in `ai-meta`

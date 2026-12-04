@@ -6,6 +6,21 @@ description: How memory indexes and timelines work for agent retrieval in ai-met
 
 # Indexes and Timelines in Git-Tracked Long Memory
 
+:::note[Current ai-meta layout]
+In noetl/ai-meta at `8430d80` (`memory/README.md`), memory is organised as follows:
+
+- `memory/current.md`: compact active context.
+- `memory/timeline.md`: the chronological index.
+- `memory/inbox/`: new entries, added with `scripts/memory_add.sh`.
+- `memory/compactions/`: summaries written by `scripts/memory_compact.sh`.
+- `memory/archive/YYYY/MM/`: processed inbox entries, moved there by compaction.
+
+There is no `memory/index.md` or `sync/index.md`. Sync notes are dated files at the top of
+`sync/`, plus `sync/issues/`, with `sync/README.md` as the entry point. The February 2026
+paths below (`gateway-release-tag-bake`, `20260228-*`, `sync/2026/...`) are illustrative and are
+not in the repo.
+:::
+
 This guide explains what “indexes” and “timelines” look like in a Git-tracked long-memory repo (like `noetl/ai-meta`), why they matter, and how AI agents use them for retrieval (RAG) and context assembly.
 
 ---
@@ -48,7 +63,7 @@ A **timeline** is a chronological table-of-contents. It is optimized for:
 
 ## 2026-03
 - 2026-03-03 — Memory system enabled (inbox entry)
-  - Inbox: memory/inbox/2026/03/20260303-192537-ai-meta-memory-system-enabled.md
+  - Inbox: memory/archive/2026/03/20260303-192537-ai-meta-memory-system-enabled.md
 - 2026-03-03 — Compaction: 20260303-192541
   - Compaction: memory/compactions/20260303-192541.md
 
@@ -127,7 +142,7 @@ It’s optimized for:
 - sync/2026/03/20260303-gateway-tag-bake-publish.md
 
 ## Submodules / Ecosystem coordination
-- memory/inbox/2026/03/20260303-192537-ai-meta-memory-system-enabled.md
+- memory/archive/2026/03/20260303-192537-ai-meta-memory-system-enabled.md
 - sync/2026/02/20260228-submodule-bump.md
 
 ## DSL / Docs
