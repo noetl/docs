@@ -248,7 +248,9 @@ tool:
 
 - `do` is `continue`, `retry`, `jump` (with `to: <label>`), `break` or `fail`; an unknown
   or missing `do` means `continue`.
-- `retry` defaults to 3 attempts, `backoff: none` and a 1-second delay.
+- `retry` defaults to 3 attempts and `backoff: none`, which does not wait between tries.
+  `delay` (default 1 s) applies only with `linear`, `exponential` or another backoff value.
+- Policies run only on items of a tool list; on a single tool they are ignored.
 - A rule sees `output` (`status`, `data`, `error`) and `_attempt`. There is no `outcome`
   and no `_prev`.
 - A rule's `then.set` writes values forward. `set_ctx` and `set_iter` do not exist.
