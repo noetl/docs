@@ -185,7 +185,18 @@ were lying.
 ## Phase 3 — lifecycle agents are playbooks
 
 Each lifecycle verb is a regular `kind: Playbook` resource with
-`metadata.agent: true`:
+`metadata.agent: true`. The excerpt below is copied from the ops repo, where the file
+declares `executor.profile: local`.
+
+:::caution[Written in the local CLI dialect]
+`automation/agents/kubernetes/lifecycle/deploy.yaml` (noetl/ops) is written for the local
+CLI runtime. Its first step is `deploy`, not `start`, and its `shell` tool uses a `cmds:`
+list. Server v3.165.5 will not start an execution of it as written, because `parse_playbook`
+requires a `start` step. The worker's `shell` tool (tools v4.7.3, `src/tools/shell.rs`) also
+reads only a single `command:` string. Whether these agents should move to the server
+dialect is part of the **open owner decision** on local vs server dialects. This page
+shows the file as it is.
+:::
 
 ```yaml
 # automation/agents/kubernetes/lifecycle/deploy.yaml
@@ -228,12 +239,12 @@ A few things worth noticing:
   `step:` / `tool:` shape every other playbook does. Nothing
   special about being a "lifecycle agent" beyond the
   `metadata.agent: true` flag and the `capabilities:` list.
-- **`kind: shell` runs everywhere.** The distributed worker now
-  ships its own shell tool kind that calls `subprocess.run` with
-  Jinja-rendered commands, conservative env forwarding (only
-  PATH + KUBERNETES_SERVICE_HOST + explicit `task.env`), per-cmd
-  timeout, and structured failure aggregation. The local rust
-  binary's `kind: shell` works the same way.
+- **`kind: shell` differs by runtime.** The worker's shell tool
+  (tools v4.7.3, `src/tools/shell.rs`) runs one `command:` string
+  with `sh -c`, plus optional `shell`, `cwd`, `env` and
+  `timeout_seconds`. The local CLI's shell tool runs a `cmds:` list
+  (`src/playbook_runner.rs`). A step written for one runtime does not
+  run on the other.
 - **In-cluster vs local.** The `KUBERNETES_SERVICE_HOST` env var
   (which the kubelet always sets inside a Pod) lets the same
   agent run from an operator's terminal *or* from a worker pod.

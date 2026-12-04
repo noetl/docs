@@ -7,6 +7,17 @@ description: 'Step-by-step implementation guide for the no-direct-database patte
 
 # Tutorial 8.7 — Business data via playbooks
 
+:::caution[`framework: noetl` agent steps do not run on the Rust worker]
+This page uses `kind: agent` with `framework: noetl` and `entrypoint:`, which calls another
+playbook as an agent. That form belonged to the retired Python worker. In tools v4.7.x the
+`agent` tool accepts only `framework: claude`, `claude-code` or `remote` (`AgentFramework`,
+`src/tools/agent.rs`), and worker v6.19.2 has no handler for `noetl`, so such a step fails.
+`kind: agent` is also gated behind `NOETL_TOOL_KIND_AGENT=true` on the server. The same
+playbook-to-playbook hop runs today as `kind: playbook` with `path:` and `args:`. Whether
+to port `framework: noetl` or rewrite these agents is an **open owner decision**, so the
+examples are left as written.
+:::
+
 By the end of this tutorial you can:
 
 - explain why neither the SPA nor the gateway ever touches a

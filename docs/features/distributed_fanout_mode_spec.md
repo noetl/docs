@@ -10,6 +10,14 @@ This document defines an **optional** “distributed fan‑out” execution prof
 
 ## Status and intent
 
+:::note[Proposal, not implemented]
+Server v3.165.5 has no `loop_mode` and no `executor.spec`. Nothing in `server`
+or `orchestrate-core` reads `loop_mode`, and a step must have a `tool`, so the YAML
+fragments on this page are design sketches that the server refuses. Today a loop's
+iterations run as `loop.spec.mode: sequential | parallel | cursor`; see the
+[DSL overview](/docs/reference/dsl/).
+:::
+
 - **standard default:** worker-local step pipelines; loops executed within the worker with `iter.*` isolation; routing via step `next[]` evaluated on the server.
 - **This profile:** enables the server to **split loop iterations** into independent step runs (“shards”) and distribute them across worker pools when scale/out or tail-latency dominates.
 

@@ -140,7 +140,7 @@ workload:
   query: "select 1 as ok"
 
 workflow:
-  - step: db_check
+  - step: start          # the server starts every execution at `start`
     tool:
       kind: postgres
       auth: pg_dev
@@ -164,7 +164,7 @@ noetl --server-url "$NOETL_SERVER_URL" catalog list Playbook
 ### 3) Run playbook directly with `noetl` binary
 
 ```bash
-noetl --server-url "$NOETL_SERVER_URL" exec dev/dev_gateway_check -r distributed --json
+noetl --server-url "$NOETL_SERVER_URL" run dev/dev_gateway_check -r distributed --json
 ```
 
 Check status by execution ID:

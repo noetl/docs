@@ -8,6 +8,25 @@ description: Comprehensive reference for NoETL's authentication and keychain sys
 
 This document provides comprehensive reference documentation for NoETL's authentication and keychain systems.
 
+:::caution[Partly out of date (checked against server v3.165.5, worker v6.19.2)]
+The **Playbook Examples** section has been updated. The sections below still describe the
+earlier Python design in places:
+
+- **Keychain Entry Kinds** (`secret_manager`, `oauth2` with `endpoint`/`data`). An entry is
+  resolved from its `provider` (`gcp`, `aws`, `azure`, `vault`, `k8s`) and optional `map`.
+  `kind`, `endpoint`, `method`, `headers` and `data` on an entry are not read
+  (`KeychainDef`, `orchestrate-core/src/playbook.rs`; `src/secrets/resolver.rs`).
+- **Auto-Renewal Process**. Renewal re-resolves the entry from its provider when a cached
+  row enters the refresh window (`KeychainService::should_refresh`,
+  `src/services/keychain.rs`; `src/services/keychain_refresh.rs`). The server stores
+  `renew_config` but does not use it to call a token endpoint.
+- **Schema Validation** / *Python Validation Function*. The Rust server has no credential
+  JSON-schema validation step.
+
+The server reads the keychain columns listed in `KeychainEntry`
+(`src/db/models/keychain.rs`). The DDL below lists more columns than that. The other sections have not yet been re-checked line by line.
+:::
+
 ## Table of Contents
 
 - [Overview](#overview)
@@ -1099,7 +1118,14 @@ GET /api/credentials/{identifier}?include_data=true
 These examples:
 - use `url` (HTTP tool) instead of legacy `endpoint`
 - avoid `payload.*` (execution-request inputs merge into `workload`)
-- pass nested-playbook inputs via token `args` (from `next.arcs[].args` or a `kind: playbook` task)
+- pass nested-playbook inputs through a `kind: playbook` tool's `args` (alias `payload`/`input`); the child reads them as `workload.*`, because the request payload is merged over the child's `workload:` defaults (`src/handlers/execute.rs`)
+
+Checked against server v3.165.5 and worker v6.19.2. A keychain entry is resolved by the
+server from its `provider` (`gcp`, `aws`, `azure`, `vault`, `k8s`), using `map` for
+several values (`KeychainDef`, `orchestrate-core/src/playbook.rs`; `src/secrets/resolver.rs`).
+The worker fills `{{ keychain.<entry>.<field> }}` just before the tool runs
+(`src/executor/keychain_namespace.rs`). A `kind:` key on an entry is kept, but nothing
+reads it.
 
 ### Example 1: API key from keychain (secret manager) → HTTP call
 
@@ -1115,88 +1141,116 @@ workload:
 
 keychain:
   - name: openai_token
-    kind: secret_manager
+    provider: gcp            # Google Secret Manager (Workload Identity)
     scope: global
-    auth: google_oauth
     map:
       api_key: "projects/123/secrets/openai-key/versions/latest"
 
 workflow:
-  - step: call_openai
+  - step: start
     tool:
-      - chat:
-          kind: http
-          method: POST
-          url: "https://api.openai.com/v1/chat/completions"
-          headers:
-            Authorization: "Bearer {{ keychain.openai_token.api_key }}"
-          body:
-            model: gpt-4
-            messages:
-              - role: user
-                content: "{{ workload.prompt }}"
+      kind: http
+      method: POST
+      url: "https://api.openai.com/v1/chat/completions"
+      headers:
+        Authorization: "Bearer {{ keychain.openai_token.api_key }}"
+      json:
+        model: gpt-4
+        messages:
+          - role: user
+            content: "{{ workload.prompt }}"
 ```
 
-### Example 2: OAuth2 token in keychain → HTTP call
+### Example 2: OAuth2 client credentials → HTTP call
+
+There is no keychain entry that mints an OAuth2 token from an `endpoint` on the current
+server; `KeychainDef` has no `endpoint`/`data` fields, so such keys are ignored. Keep the
+client id and secret in a provider-backed entry and exchange them in a step:
 
 ```yaml
+apiVersion: noetl.io/v2
+kind: Playbook
+metadata:
+  name: oauth_client_credentials
+  path: examples/oauth_client_credentials
+
 keychain:
   - name: oauth_client
-    kind: secret_manager
+    provider: gcp
     scope: global
-    auth: google_oauth
     map:
       client_id: "projects/123/secrets/client-id/versions/latest"
       client_secret: "projects/123/secrets/client-secret/versions/latest"
 
-  - name: service_token
-    kind: oauth2
-    scope: global
-    auto_renew: true
-    endpoint: https://auth.example.com/oauth/token
-    method: POST
-    headers:
-      Content-Type: application/x-www-form-urlencoded
-    data:
-      grant_type: client_credentials
-      client_id: "{{ keychain.oauth_client.client_id }}"
-      client_secret: "{{ keychain.oauth_client.client_secret }}"
-
 workflow:
+  - step: start
+    tool:
+      kind: http
+      method: POST
+      url: https://auth.example.com/oauth/token
+      form:
+        grant_type: client_credentials
+        client_id: "{{ keychain.oauth_client.client_id }}"
+        client_secret: "{{ keychain.oauth_client.client_secret }}"
+    next:
+      arcs:
+        - step: call_api
+
   - step: call_api
     tool:
-      - call:
-          kind: http
-          method: GET
-          url: "https://api.example.com/data"
-          headers:
-            Authorization: "Bearer {{ keychain.service_token.access_token }}"
+      kind: http
+      method: GET
+      url: "https://api.example.com/data"
+      headers:
+        Authorization: "Bearer {{ start.data.access_token }}"
 ```
+
+The access token is in `start`'s result, which the server stores. If that is not
+acceptable, register the token as a credential instead and use `auth:`.
 
 ### Example 3: Parent → child playbook (args payload)
 
-```yaml
-# Parent playbook
-workflow:
-  - step: run_child
-    tool:
-      - child:
-          kind: playbook
-          path: orchestration/child_playbook
-          args:
-            dataset_name: dataset_a
-            project_token: "{{ keychain.project_context.project_token }}"
+Resolve secrets in the playbook that uses them; do not pass a token through `args`, since
+args become part of the child's stored workload.
 
-# Child playbook
+```yaml
+# Parent playbook (examples/parent)
+apiVersion: noetl.io/v2
+kind: Playbook
+metadata:
+  name: parent
+  path: examples/parent
 workflow:
-  - step: fetch_data
+  - step: start
     tool:
-      - fetch:
-          kind: http
-          method: GET
-          url: "https://api.example.com/v1/datasets/{{ args.dataset_name }}"
-          headers:
-            Authorization: "Bearer {{ args.project_token }}"
+      kind: playbook
+      path: orchestration/child_playbook
+      args:
+        dataset_name: dataset_a
+```
+
+```yaml
+# Child playbook (orchestration/child_playbook)
+apiVersion: noetl.io/v2
+kind: Playbook
+metadata:
+  name: child_playbook
+  path: orchestration/child_playbook
+workload:
+  dataset_name: default_dataset    # overridden by the parent's args
+keychain:
+  - name: project_context
+    provider: gcp
+    map:
+      project_token: "projects/123/secrets/project-token/versions/latest"
+workflow:
+  - step: start
+    tool:
+      kind: http
+      method: GET
+      url: "https://api.example.com/v1/datasets/{{ workload.dataset_name }}"
+      headers:
+        Authorization: "Bearer {{ keychain.project_context.project_token }}"
 ```
 
 ---

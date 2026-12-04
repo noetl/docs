@@ -1,4 +1,21 @@
-# NoETL Rust Local Execution 
+# NoETL Rust Local Execution
+
+:::caution[Design intent, not what CLI v6.4.5 does]
+This page states what local mode *should* preserve. The local runtime in CLI v6.4.5
+(`src/playbook_runner.rs`) does not do that today. It runs a smaller dialect:
+
+- no tool lists, so no `spec.policy.rules` retry/jump;
+- no `loop:` and no `set:` (both parsed, then ignored);
+- no `step.spec.policy.admit` (the server does not implement it either);
+- tool kinds limited to `shell`, `http`, `playbook`, `duckdb`, `auth`, `sink`, `rhai`, `provider`, `agent`, `mcp` and `noop`;
+- `case:` blocks and `vars:` still work locally, though the server refuses `case:`.
+
+The `set_ctx` / `set_iter` actions listed below do not exist on any runtime; the
+server uses `set:` (`orchestrate-core/src/state.rs`). Whether the local runtime should
+converge on the server dialect is an **open owner decision**. This page is left as written
+until that decision is made. For what each runtime does today, see
+[Local Playbook Execution](/docs/cli/local_execution).
+:::
 
 This document describes the Rust implementation for **local mode** execution of **current DSL** playbooks.
 
@@ -49,6 +66,9 @@ Use the standard equivalents:
 
 ## Minimal Standard example
 
+This example sticks to what both runtimes run today: a single `http` tool, a plain arc
+and a `noop` end. The policy-rule version the page used to show runs only on the server.
+
 ```yaml
 apiVersion: noetl.io/v2
 kind: Playbook
@@ -62,33 +82,17 @@ workload:
 
 workflow:
   - step: start
-    next:
-      spec: { mode: exclusive }
-      arcs:
-        - step: call_api
-
-  - step: call_api
     tool:
-      - call:
-          kind: http
-          method: GET
-          url: "{{ workload.api_url }}/get"
-          spec:
-            policy:
-              rules:
-                - when: "{{ outcome.status == 'error' }}"
-                  then: { do: fail }
-                - else:
-                    then: { do: break }
+      kind: http
+      method: GET
+      url: "{{ workload.api_url }}/get"
     next:
-      spec: { mode: exclusive }
       arcs:
         - step: end
-          when: "{{ event.name == 'step.done' }}"
 
   - step: end
     tool:
-      - done: { kind: noop }
+      kind: noop
 ```
 
 ## Tool support

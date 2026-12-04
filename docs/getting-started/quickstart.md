@@ -133,7 +133,8 @@ use the nodePort number instead.
 
 ### 1. Create a playbook file
 
-Create `hello_world.yaml`:
+Create `hello_world.yaml`. The first step must be named `start` and every step needs a
+`tool`; `end` is an ordinary step (here a `noop`).
 
 ```yaml
 apiVersion: noetl.io/v2
@@ -145,34 +146,34 @@ workload:
   message: "Hello from NoETL!"
 workflow:
   - step: start
-    next:
-      - step: greet
-
-  - step: greet
     tool:
       kind: python
-      libs: {}
       args:
         message: "{{ workload.message }}"
       code: |
-        result = {"status": "success", "data": {"greeting": message}}
+        # each key in args is a global; set `result` to return a value
+        result = {"greeting": message}
     next:
-      - step: end
+      arcs:
+        - step: end
 
   - step: end
+    tool:
+      kind: noop
 ```
 
 ### 2. Register the playbook
 
 ```bash
-noetl register playbook hello_world.yaml --host localhost --port 8082
+noetl --host localhost --port 8082 register playbook --file hello_world.yaml
 ```
 
 ### 3. Execute the playbook
 
 ```bash
-# Local execution (file path)
-noetl run hello_world.yaml -v
+# Local execution (file path): the local runtime does not run the python tool,
+# so this playbook only runs on the server; see /docs/cli/local_execution
+# noetl run hello_world.yaml -v
 
 # Distributed execution (catalog path - after registration)
 noetl run examples/hello_world -r distributed
@@ -227,16 +228,16 @@ The CLI supports recursive directory scanning:
 
 ```bash
 # Register all playbooks from a directory (recursive)
-noetl register playbook tests/fixtures/playbooks/ --host localhost --port 8082
+noetl --host localhost --port 8082 register playbook --directory tests/fixtures/playbooks/
 
 # Register all credentials from a directory (recursive)
-noetl register credential tests/fixtures/credentials/ --host localhost --port 8082
+noetl --host localhost --port 8082 register credential --directory tests/fixtures/credentials/
 
 # Register a single playbook
-noetl register playbook tests/fixtures/playbooks/hello_world/hello_world.yaml --host localhost --port 8082
+noetl --host localhost --port 8082 register playbook --file tests/fixtures/playbooks/hello_world/hello_world.yaml
 
 # Register a single credential
-noetl register credential tests/fixtures/credentials/pg_k8s.yaml --host localhost --port 8082
+noetl --host localhost --port 8082 register credential --file tests/fixtures/credentials/pg_k8s.json
 ```
 
 ## Cleanup
