@@ -23,12 +23,12 @@ NoETL includes an AI-powered semantic pipeline that enables intelligent analysis
               |                 │ - Creates workload   │
               |                 │ - Publishes commands │
               |                 └─────────────┬────────┘
-              │(NATS JetStream)               | 
+              │(EHDB command bus)             | 
               |                               | 
      ┌────────▼──────────────────┐     ┌-─────▼─────────────────────┐
-     │       JetStream           │     │        NoETL Workers       │
-     │                           │     │ - Pull commands            │
-     │  - NOETL_COMMANDS Stream  │◀────│ - Run tools / tasks        │
+     │  EHDB writers (per shard) │     │        NoETL Workers       │
+     │                           │     │ - Claim commands           │
+     │  - noetl.commands.*       │◀────│ - Run tools / tasks        │
      └──────────────────────────-┘     │ - Emit results + logs      │
                                        └──────────-┬────────────────┘
                                (event log messages)│
@@ -92,11 +92,11 @@ NoETL includes an AI-powered semantic pipeline that enables intelligent analysis
 
 - Validates playbooks against schema
 - Creates workload instances
-- Publishes commands to NATS JetStream
+- Publishes command notifications to the EHDB command bus (`NOETL_COMMAND_BUS=ehdb`; NATS is refused)
 
 ### 2. NoETL Workers
 
-- Pull tasks from `NOETL_COMMANDS` stream
+- Claim commands from the EHDB command bus (`NOETL_COMMAND_BUS_CLAIM_ADDR`)
 - Execute tasks (python, http, postgres, etc.)
 - Emit detailed events back to server
 

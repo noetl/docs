@@ -7,6 +7,14 @@ sidebar_position: 10
 
 # CQRS Write-Path Cutover — Durability Contract
 
+:::note[Design record]
+This page was written when NATS JetStream carried server→worker commands. Since noetl/ai-meta#212,
+commands move over the EHDB command bus (per-shard writers). The server and worker refuse
+`NOETL_COMMAND_BUS=nats`, and gateway v3.22 has no NATS client. NATS remains available to
+playbooks as the `nats` tool kind. Where this page treats NATS as the platform transport, read it
+as history or as the design context of the time.
+:::
+
 **Status:** Design note — the entry point for the 2d-3 cutover round
 of the CQRS event-log split
 ([noetl/ai-meta#103](https://github.com/noetl/ai-meta/issues/103)).

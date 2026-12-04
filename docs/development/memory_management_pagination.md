@@ -1,5 +1,12 @@
 # Memory Management and Event Pagination
 
+:::caution[Python-era page]
+This page describes optimisations in the retired Python server (`noetl/server/api/...`). On the Rust
+server (v3.165.5), `GET /api/executions/{execution_id}` takes no `page`, `page_size`,
+`since_event_id` or `event_type` parameters (`handlers::executions::get`). `GET /api/executions`
+takes `catalog_id`, `path`, `status`, `limit` and `offset` (`ListExecutionsQuery`).
+:::
+
 This document describes the memory management optimizations and pagination features implemented to handle long-running jobs with many loop iterations.
 
 ## Problem Statement

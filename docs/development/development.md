@@ -1,5 +1,14 @@
 # NoETL Development Guide
 
+:::caution[Partly Python-era]
+"Option 2: Local Python Development" and the Python project layout describe the retired Python
+platform (noetl/noetl `25bef859`, 2026-08-30). noetl/noetl is now a thin PyPI wrapper around the Rust
+CLI. CLI v6.4.5 has no `noetl agent` command, and `noetl server` has only `start` and `stop`, with no
+`--reload` or `--debug`. Option 1 (the noetl/ops automation playbooks) still applies:
+`automation/development/noetl.yaml` exists in ops. Each Rust repo's README covers its own build
+and test.
+:::
+
 This guide provides information about setting up a development environment for NoETL and contributing to the project.
 
 ## Prerequisites

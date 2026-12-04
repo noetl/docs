@@ -4,6 +4,13 @@ sidebar_position: 7
 
 # Multi-Architecture Build Support
 
+:::caution[Python-era image build]
+These steps build the retired Python `noetl` image. CLI v6.4.5 `noetl build` accepts `--platform`
+(singular) and `--no-cache` only; there is no `--platforms`, `--push` or `--registry`. Rust images
+are built from the `Dockerfile` in each repo ([server](https://github.com/noetl/server),
+[worker](https://github.com/noetl/worker), [gateway](https://github.com/noetl/gateway)).
+:::
+
 ## Overview
 
 NoETL supports building container images for multiple CPU architectures (amd64, arm64) using Podman Buildx. This enables:

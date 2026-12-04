@@ -7,6 +7,14 @@ sidebar_position: 9
 
 # Event WAL and Derivable Result Storage
 
+:::note[Design record]
+This page was written when NATS JetStream carried server→worker commands. Since noetl/ai-meta#212,
+commands move over the EHDB command bus (per-shard writers). The server and worker refuse
+`NOETL_COMMAND_BUS=nats`, and gateway v3.22 has no NATS client. NATS remains available to
+playbooks as the `nats` tool kind. Where this page treats NATS as the platform transport, read it
+as history or as the design context of the time.
+:::
+
 How NoETL makes the event and result path fast **and** crash-resilient
 at the same time: treat NATS JetStream as the write-ahead log, run
 local memory as a read cache ahead of the last durable offset, derive

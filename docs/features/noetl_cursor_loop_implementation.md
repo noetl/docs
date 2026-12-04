@@ -1,5 +1,12 @@
 # Cursor-driven loops — implementation status
 
+:::caution[Python-era implementation record]
+The files and commits cited here (`noetl/worker/cursor_worker.py`, `events.py`, `rendering.py`)
+belong to the Python platform, which noetl/noetl removed in `25bef859` (2026-08-30). This page has
+not been re-checked against the Rust server and worker. Treat it as a historical record of the
+design.
+:::
+
 *Companion to [noetl_cursor_loop_design.md](noetl_cursor_loop_design.md).
 Captures the delivered infrastructure, the gotchas hit during PFT
 validation, and what remains.*

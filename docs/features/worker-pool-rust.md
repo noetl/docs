@@ -16,6 +16,15 @@ The Rust Worker Pool is a high-performance worker implementation that executes w
         └────────────────────────────────────────────┘
 ```
 
+:::caution[NATS-era page]
+This page describes the `worker-pool` crate from the NATS era. The current worker is
+[noetl/worker](https://github.com/noetl/worker) v6.19.2. It claims commands from the EHDB command bus,
+not NATS: `NOETL_COMMAND_BUS=ehdb` and `NOETL_COMMAND_BUS_CLAIM_ADDR` are required, and `nats` is
+refused (noetl/ai-meta#212). `NATS_URL`/`NATS_STREAM`/`NATS_CONSUMER` are read only for opt-in
+playbook features, not for command delivery. For current variables see
+[Configuration](/docs/operations/configuration). The NATS setup steps below are historical.
+:::
+
 ### Components
 
 | Component | Description |

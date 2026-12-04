@@ -6,6 +6,12 @@ description: Analysis and recommendations for achieving 10-facility PFT executio
 
 # PFT Performance Optimization Analysis
 
+:::note
+This is a point-in-time analysis from the Python/NATS era. Where it mentions NATS command delivery
+or NATS KV, the current stack uses the EHDB command bus and EHDB KV. See
+[Configuration](/docs/operations/configuration).
+:::
+
 ## Current Baseline
 
 **Workload:** 10 facilities × 1000 patients × 5 data types + MDS batching per facility

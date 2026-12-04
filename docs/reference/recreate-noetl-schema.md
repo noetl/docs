@@ -9,14 +9,14 @@ This option allows you to fully recreate the NoETL database schema from scratch 
 
 ## Command
 
-Run the following command from the project root:
+Run the following command from the root of a [noetl/ops](https://github.com/noetl/ops) checkout (the playbook is `automation/setup/rebuild_schema.yaml` there):
 
 ```bash
-PGPASSWORD=demo bin/noetl run automation/setup/rebuild_schema.yaml
+PGPASSWORD=demo noetl run automation/setup/rebuild_schema.yaml
 ```
 
 - `PGPASSWORD=demo` sets the database password for the demo user
-- `bin/noetl run` executes the NoETL CLI
+- `noetl run` executes the NoETL CLI
 - `automation/setup/rebuild_schema.yaml` is the playbook that rebuilds the schema
 
 ## Notes

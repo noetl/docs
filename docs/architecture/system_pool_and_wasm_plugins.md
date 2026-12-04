@@ -7,6 +7,14 @@ sidebar_position: 8
 
 # System Worker Pool and WASM Plug-in Surface
 
+:::note[Design record]
+This page was written when NATS JetStream carried server→worker commands. Since noetl/ai-meta#212,
+commands move over the EHDB command bus (per-shard writers). The server and worker refuse
+`NOETL_COMMAND_BUS=nats`, and gateway v3.22 has no NATS client. NATS remains available to
+playbooks as the `nats` tool kind. Where this page treats NATS as the platform transport, read it
+as history or as the design context of the time.
+:::
+
 **Status:** Design ADR — tracked under
 [noetl/ai-meta#46][issue-46] (primary migration umbrella).
 [noetl/ai-meta#30][issue-30] (Appendix H worker migration) and

@@ -616,7 +616,7 @@ noetl run automation/infrastructure/jupyterlab.yaml --set action=undeploy
 
 ### Gateway API
 
-Manage Gateway API service (Rust-based, located in crates/gateway):
+Manage Gateway API service (Rust; source in [noetl/gateway](https://github.com/noetl/gateway), set by `workload.gateway_repo_dir`):
 
 ```bash
 # Build and deploy everything
@@ -657,11 +657,11 @@ noetl run automation/infrastructure/gateway.yaml --set action=remove
 - `logs` - Show Gateway logs
 - `test` - Test Gateway endpoints
 
-**Location:** `crates/gateway`
+**Location:** [noetl/gateway](https://github.com/noetl/gateway) (`Dockerfile` at the repo root)
 
 ### Gateway UI
 
-Manage Gateway UI (located in tests/fixtures/gateway_ui):
+Manage Gateway UI (files in noetl/e2e `fixtures/gateway_ui`; the playbook expects `../e2e/fixtures/gateway_ui` beside the ops checkout):
 
 ```bash
 # Deploy Gateway UI
@@ -685,7 +685,7 @@ noetl run automation/infrastructure/gateway-ui.yaml --set action=logs
 - `status` - Check deployment status
 - `logs` - Show Gateway UI logs
 
-**Location:** `tests/fixtures/gateway_ui`
+**Location:** `fixtures/gateway_ui` in [noetl/e2e](https://github.com/noetl/e2e/tree/main/fixtures/gateway_ui)
 
 ### Dev Tools
 

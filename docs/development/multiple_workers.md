@@ -1,5 +1,14 @@
 # Running Multiple NoETL Workers pool
 
+:::caution[Python-era page]
+`./bin/start_multiple_workers.sh`, `make worker-start` and `NOETL_WORKER_POOL_NAME` come from the
+Python worker in the retired noetl/noetl tree. The Rust worker ([noetl/worker](https://github.com/noetl/worker))
+reads `WORKER_POOL_NAME` (default `default`), `WORKER_ID` and `WORKER_MAX_CONCURRENT`. It also needs
+`NOETL_COMMAND_BUS=ehdb` and `NOETL_COMMAND_BUS_CLAIM_ADDR`. To run several pools, deploy several
+worker Deployments, as the ops chart's `worker-pool-deployment.yaml` does. See
+[Configuration](/docs/operations/configuration).
+:::
+
 ### Quick Start Scripts
 
 Use the provided scripts for easy management:
