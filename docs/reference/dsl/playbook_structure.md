@@ -145,8 +145,8 @@ These appear in older pages and examples. The server does not have them:
 | Written as | What happens | Use instead |
 |---|---|---|
 | `executor:` at the root | ignored by the server (the local CLI reads it) | nothing; pools are chosen by deployment |
-| `case:` on a step | refused at registration | `step.when` and `next` arcs with `when` |
-| a step with no `tool` | refused (`tool` is required) | `tool: {kind: noop}` |
+| `case:` on a step | refused when an execution starts (`parse_playbook`; registration does not run it) and by `POST /api/dsl/validate` | `step.when` and `next` arcs with `when` |
+| a step with no `tool` | refused at execution start and by `/api/dsl/validate` (`tool` is required) | `tool: {kind: noop}` |
 | `step.spec.policy.admit` | ignored | `step.when` |
 | `set_ctx`, `set_iter` in a policy rule | ignored | `then.set` in the rule, or step `set:` |
 | `outcome.*`, `_prev`, `event.name == 'step.done'` | undefined; they render as an empty string | `output.*`, the earlier task's label, a guard on `output` |
