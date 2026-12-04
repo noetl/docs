@@ -409,6 +409,10 @@ The following MUST be rejected unless explicitly enabled as legacy extensions:
 
 ## Appendix A) Minimal Standard example
 
+Updated to run on server v3.165.5: the first step is named `start` and has a tool, rules
+read `output` (for `http`, the status code is `output.data.status_code`), and the arc has
+no `step.done` guard because a failed step does not follow its arcs.
+
 ```yaml
 apiVersion: noetl.io/v2
 kind: Playbook
@@ -423,12 +427,6 @@ workload:
 
 workflow:
   - step: start
-    next:
-      spec: { mode: exclusive }
-      arcs:
-        - step: fetch
-
-  - step: fetch
     tool:
       - call:
           kind: http
@@ -437,9 +435,9 @@ workflow:
           spec:
             policy:
               rules:
-                - when: "{{ outcome.status == 'error' and outcome.http.status in [429,500,502,503,504] }}"
+                - when: "{{ output.status == 'error' and output.data.status_code in [429, 500, 502, 503, 504] }}"
                   then: { do: retry, attempts: 5, backoff: exponential, delay: 2 }
-                - when: "{{ outcome.status == 'error' }}"
+                - when: "{{ output.status == 'error' }}"
                   then: { do: fail }
                 - else:
                     then: { do: break }
@@ -447,12 +445,10 @@ workflow:
       spec: { mode: exclusive }
       arcs:
         - step: end
-          when: "{{ event.name == 'step.done' }}"
 
   - step: end
     tool:
-      - done:
-          kind: noop
+      kind: noop
 ```
 
 ---
