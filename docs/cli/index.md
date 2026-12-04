@@ -210,8 +210,8 @@ noetl context use kind-cluster
 noetl context set-runtime distributed
 
 # Register all test playbooks and credentials
-noetl register playbook tests/fixtures/playbooks/
-noetl register credential tests/fixtures/credentials/
+noetl register playbook --directory tests/fixtures/playbooks/
+noetl register credential --directory tests/fixtures/credentials/
 
 # Switch back to local for development
 noetl context use local-dev
