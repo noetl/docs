@@ -1,5 +1,16 @@
 # Local Development Setup - Quick Reference
 
+:::caution[Python-era page]
+`python -m noetl.server`, the UI assets under `noetl/core/ui` and `scripts/setup_local_dev.sh` belong
+to the Python platform, which noetl/noetl removed in `25bef859` (2026-08-30). Today the server,
+worker, gateway and CLI are separate Rust repos ([server](https://github.com/noetl/server),
+[worker](https://github.com/noetl/worker), [gateway](https://github.com/noetl/gateway),
+[cli](https://github.com/noetl/cli)), and the GUI is [noetl/gui](https://github.com/noetl/gui). For a
+local stack, use the noetl/ops kind playbooks; see [Kind](./kind_kubernetes.md).
+`noetl build` (CLI v6.4.5) takes `--platform` (singular) and `--no-cache`. It has no
+`--platforms`, `--push` or `--registry`.
+:::
+
 ## Problem
 
 Running `python -m noetl.server` locally fails with:

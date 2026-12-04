@@ -1,5 +1,13 @@
 # Multi-Architecture Build Strategy
 
+:::caution[Python-era image build]
+These steps build the retired Python `noetl` image. CLI v6.4.5 `noetl build` accepts `--platform`
+(singular) and `--no-cache` only; there is no `--platforms`, `--push` or `--registry`. Rust images
+are built from the `Dockerfile` in each repo ([server](https://github.com/noetl/server),
+[worker](https://github.com/noetl/worker), [gateway](https://github.com/noetl/gateway)). The ops
+playbook `automation/infrastructure/noetl.yaml` named here does not exist in noetl/ops at `7695b1b`.
+:::
+
 ## Problem Statement
 
 NoETL has a Rust CLI binary (`noetl CLI`) that needs to work across:

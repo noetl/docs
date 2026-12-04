@@ -1,5 +1,17 @@
 # NoETL Test Suite Documentation
 
+:::caution[Python-era test framework]
+These pages describe the test setup from when fixtures lived in noetl/noetl under `tests/fixtures/`
+and were driven by `make` targets and pytest. Fixtures now live in
+[noetl/e2e](https://github.com/noetl/e2e) under `fixtures/`; a `tests/fixtures/X` path below is
+`fixtures/X` in an e2e checkout. noetl/e2e has no Makefile, so the `make test-*`, `make noetl-*` and
+`make register-*` targets do not exist. For the Rust server and worker, use
+`scripts/rust_regression_run.sh` (or `prod_regression_validate.py` against prod) described in
+`scripts/RUST_REGRESSION.md`. Register fixtures with `fixtures/register_test_playbooks.sh`.
+Credential files such as `pg_local.json` are not committed; copy the `.json.template` or
+`.json.example` beside them (`fixtures/credentials/`).
+:::
+
 Welcome to the comprehensive documentation for the NoETL test suite. This documentation provides structured guidance for understanding, running, and extending the test infrastructure that validates NoETL's workflow execution capabilities.
 
 ## Documentation Index

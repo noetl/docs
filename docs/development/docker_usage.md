@@ -69,14 +69,17 @@ noetl run repos/ops/automation/development/noetl.yaml --runtime local \
 
 ## Run Playbooks (No Containers Required)
 
-For DSL/playbook development and tests, use local runtime directly:
+For DSL/playbook development and tests, fixtures live in [noetl/e2e](https://github.com/noetl/e2e)
+under `fixtures/playbooks/` (in an ai-meta checkout, `repos/e2e/fixtures/playbooks/`). The local
+runtime runs only local kinds (shell, http, playbook, duckdb, auth, sink, rhai, provider, agent,
+mcp, noop). `hello_world` uses `kind: python`, so register it and run it on the server:
 
 ```bash
-# Run a file-based playbook locally
-noetl run repos/noetl/tests/fixtures/playbooks/hello_world/hello_world.yaml -r local -v
+# Register fixtures for the distributed runtime
+noetl register playbook --directory repos/e2e/fixtures/playbooks
 
-# Register fixtures for distributed runtime
-noetl register playbook --directory repos/noetl/tests/fixtures/playbooks
+# Run on the server
+noetl run fixtures/playbooks/hello_world -r distributed   # catalog path from metadata.path
 ```
 
 ## Troubleshooting

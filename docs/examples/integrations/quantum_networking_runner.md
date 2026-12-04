@@ -13,7 +13,14 @@ This example provides a runnable NoETL playbook for a quantum-networking baselin
 - IBM Runtime job submit/poll/results in API mode
 
 Playbook file:
-- `tests/fixtures/playbooks/api_integration/quantum_networking/quantum_networking_runner.yaml`
+- `fixtures/playbooks/api_integration/quantum_networking/quantum_networking_runner.yaml` in [noetl/e2e](https://github.com/noetl/e2e/tree/main/fixtures/playbooks/api_integration/quantum_networking) (catalog path `api_integration/quantum_networking`)
+
+Every step uses `kind: python`, which the local runtime does not run (`-r local` refuses non-local kinds before starting). Register the playbook and run it on the server:
+
+```bash
+# from a noetl/e2e checkout
+noetl catalog register fixtures/playbooks/api_integration/quantum_networking/quantum_networking_runner.yaml
+```
 
 ## Mode A: NVIDIA simulator
 
@@ -22,7 +29,7 @@ Default mode is `nvidia_simulator`.
 Run:
 
 ```bash
-noetl run tests/fixtures/playbooks/api_integration/quantum_networking/quantum_networking_runner.yaml -r local \
+noetl run api_integration/quantum_networking -r distributed \
   --set provider=nvidia_simulator \
   --set shots=1024
 ```
@@ -31,7 +38,7 @@ Optional GPU request:
 
 ```bash
 export NVIDIA_USE_GPU=true
-noetl run tests/fixtures/playbooks/api_integration/quantum_networking/quantum_networking_runner.yaml -r local \
+noetl run api_integration/quantum_networking -r distributed \
   --set provider=nvidia_simulator \
   --set shots=4096
 ```
@@ -60,7 +67,7 @@ export IBM_QUANTUM_API_VERSION="2024-06-13"
 Run:
 
 ```bash
-noetl run tests/fixtures/playbooks/api_integration/quantum_networking/quantum_networking_runner.yaml -r local \
+noetl run api_integration/quantum_networking -r distributed \
   --set provider=ibm_api
 ```
 

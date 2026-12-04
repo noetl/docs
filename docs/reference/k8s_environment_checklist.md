@@ -4,16 +4,22 @@ This document lists all required environment variables for NoETL components to f
 
 ## Component Connectivity Matrix
 
-| From → To | Service URL | Required For |
-|-----------|-------------|--------------|
-| Gateway → NoETL Server | `http://noetl.noetl.svc.cluster.local:8082` | Auth playbook execution, API calls |
-| Worker → NoETL Server | `http://noetl.noetl.svc.cluster.local:8082` | Event emission, command fetching |
-| Worker → Gateway | `http://gateway.gateway.svc.cluster.local:8090` | Callbacks (when executed via UI) |
-| Server → NATS | `nats://nats.nats.svc.cluster.local:4222` | Command publishing |
-| Worker → NATS | `nats://nats.nats.svc.cluster.local:4222` | Command subscription |
-| Gateway → NATS | `nats://nats.nats.svc.cluster.local:4222` | Execution updates |
-| Server → Postgres | `postgres.postgres.svc.cluster.local:5432` | Event storage, catalog |
+Values are taken from the noetl/ops prod manifests at `7695b1b` (`ci/manifests/noetl/*-prod.yaml`).
+The command bus is the EHDB writer StatefulSet `noetl-cmdbus-writer` (`cmdbus-writer-statefulset-prod.yaml`).
+
+| From → To | Address | Required for |
+|-----------|---------|--------------|
+| Gateway → NoETL server | `http://noetl.noetl.svc.cluster.local:8082` (`NOETL_BASE_URL`) | Auth playbook execution, API proxy |
+| Gateway → writer KV face | `noetl-cmdbus-writer-0.noetl.svc.cluster.local:9107` (`NOETL_KV_ADDR`) | Session cache, request store |
+| Gateway → writer SSE face | `noetl-cmdbus-writer-0.noetl.svc.cluster.local:9105` (`NOETL_EVENT_FEED_ADDR`) | Execution lifecycle feed |
+| Server → writer ingest | `0@noetl-cmdbus-writer-0.noetl.svc.cluster.local:9100` (`NOETL_COMMAND_BUS_WRITER_ADDRS`) | Command publishing |
+| Worker → writer claim | `noetl-cmdbus-writer-0.noetl.svc.cluster.local:9101` (`NOETL_COMMAND_BUS_CLAIM_ADDR`) | Command claiming |
+| Worker → NoETL server | `http://noetl.noetl.svc.cluster.local:8082` (`NOETL_SERVER_URL`) | Events, credentials, catalog |
+| Server → Postgres | `pgbouncer.postgres.svc.cluster.local` (`POSTGRES_HOST`) | Event storage, catalog |
 | Worker → Postgres | Via credentials API | Playbook data operations |
+
+NATS is no longer on any of these paths. The worker refuses `NOETL_COMMAND_BUS=nats`, and
+gateway v3.22 has no NATS client. Playbooks can still use NATS through the `nats` tool kind.
 
 ---
 
@@ -22,37 +28,26 @@ This document lists all required environment variables for NoETL components to f
 ### Required Environment Variables
 
 ```yaml
-# Core Settings
-NOETL_RUN_MODE: "server"
 NOETL_HOST: "0.0.0.0"
 NOETL_PORT: "8082"
-NOETL_SERVER_URL: "http://noetl.noetl.svc.cluster.local:8082"
 
-# PostgreSQL (Internal Database)
-POSTGRES_HOST: "postgres.postgres.svc.cluster.local"
+# PostgreSQL (envy POSTGRES_ prefix; src/config/database.rs)
+POSTGRES_HOST: "pgbouncer.postgres.svc.cluster.local"
 POSTGRES_PORT: "5432"
-NOETL_POSTGRES_DB: "noetl"
+POSTGRES_USER: "noetl"
+POSTGRES_PASSWORD: "<from secret>"
+POSTGRES_DATABASE: "noetl"
 NOETL_SCHEMA: "noetl"
-POSTGRES_PASSWORD: "<from secret>"  # Required in noetl-secret
 
-# NATS JetStream
-NATS_URL: "nats://noetl:noetl@nats.nats.svc.cluster.local:4222"
-NATS_USER: "noetl"
-NATS_PASSWORD: "noetl"
-NATS_STREAM: "NOETL_COMMANDS"
-NATS_SUBJECT: "noetl.commands"
-NATS_CONSUMER: "noetl_worker_pool"
+# Command bus (src/command_bus.rs): ehdb, or shadow; nats is refused
+NOETL_COMMAND_BUS: "ehdb"
+NOETL_COMMAND_BUS_WRITER_ADDRS: "0@noetl-cmdbus-writer-0.noetl.svc.cluster.local:9100"
 
-# Optional but Recommended
-NOETL_DEBUG: "true"
-LOG_LEVEL: "INFO"
-NOETL_ENABLE_UI: "true"
-PYTHONPATH: "/opt/noetl"
-TZ: "UTC"
+# Shared with the gateway for internal routes
+NOETL_INTERNAL_API_TOKEN: "<from secret>"
 ```
 
-### ConfigMap: `noetl-server-config`
-### Secret: `noetl-secret` (must contain `POSTGRES_PASSWORD`)
+See [Configuration](/docs/operations/configuration) for every server variable and its default.
 
 ---
 
@@ -61,34 +56,22 @@ TZ: "UTC"
 ### Required Environment Variables
 
 ```yaml
-# Core Settings
-NOETL_RUN_MODE: "worker"
 NOETL_SERVER_URL: "http://noetl.noetl.svc.cluster.local:8082"
+WORKER_POOL_NAME: "default"
 
-# NATS JetStream
-NATS_URL: "nats://noetl:noetl@nats.nats.svc.cluster.local:4222"
-NATS_USER: "noetl"
-NATS_PASSWORD: "noetl"
-NATS_STREAM: "NOETL_COMMANDS"
-NATS_SUBJECT: "noetl.commands"
-NATS_CONSUMER: "noetl_worker_pool"
+# Command bus: both required; the worker does not start without them
+NOETL_COMMAND_BUS: "ehdb"
+NOETL_COMMAND_BUS_CLAIM_ADDR: "noetl-cmdbus-writer-0.noetl.svc.cluster.local:9101"
+NOETL_FEED_FILTER_SUBJECT: "noetl.commands.shared.>"
 
-# Storage Tiers (for result externalization)
-NOETL_DEFAULT_STORAGE_TIER: "kv"
-NOETL_GCS_BUCKET: "<bucket-name>"      # If using GCS
-NOETL_GCS_PREFIX: "results/"
-NOETL_S3_BUCKET: "<bucket-name>"       # If using S3
-NOETL_S3_REGION: "us-east-1"
-
-# Optional but Recommended
-NOETL_DEBUG: "true"
-LOG_LEVEL: "DEBUG"
-NOETL_DATA_DIR: "/opt/noetl/data"
-PYTHONPATH: "/opt/noetl"
-TZ: "UTC"
+# Optional
+WORKER_MAX_CONCURRENT: "4"
+WORKER_HEARTBEAT_INTERVAL: "15"
+WORKER_METRICS_BIND: "0.0.0.0:9090"
 ```
 
-### ConfigMap: `noetl-worker-config`
+The prod manifest (`worker-rust-deployment-prod.yaml`) also sets the `NOETL_EHDB_*` tier variables.
+
 ### Note: Worker does NOT need direct Postgres access - it uses Server API for credentials
 
 ---
@@ -98,19 +81,17 @@ TZ: "UTC"
 ### Required Environment Variables
 
 ```yaml
-# Core Settings
 ROUTER_PORT: "8090"
 RUST_LOG: "info,gateway=debug"
 
-# NoETL Server Connection
+# NoETL server connection
 NOETL_BASE_URL: "http://noetl.noetl.svc.cluster.local:8082"
 
-# NATS JetStream
-NATS_URL: "nats://noetl:noetl@nats.nats.svc.cluster.local:4222"
-NATS_UPDATES_SUBJECT_PREFIX: "playbooks.executions."
-NATS_CALLBACK_SUBJECT_PREFIX: "noetl.callbacks"
+# EHDB (both required since v3.22; NATS was removed)
+NOETL_KV_ADDR: "noetl-cmdbus-writer-0.noetl.svc.cluster.local:9107"
+NOETL_EVENT_FEED_ADDR: "noetl-cmdbus-writer-0.noetl.svc.cluster.local:9105"
 
-# Auth Playbooks
+# Auth playbooks
 AUTH_PLAYBOOK_LOGIN: "api_integration/auth0/auth0_login"
 AUTH_PLAYBOOK_VALIDATE_SESSION: "api_integration/auth0/auth0_validate_session"
 AUTH_PLAYBOOK_CHECK_ACCESS: "api_integration/auth0/check_playbook_access"
@@ -120,6 +101,8 @@ AUTH_PLAYBOOK_TIMEOUT_SECS: "60"
 CORS_ALLOWED_ORIGINS: "http://localhost:8080,http://localhost:8090,http://localhost:3000"
 ```
 
+See the [gateway deployment guide](/docs/gateway/deployment-guide) for the full list.
+
 ---
 
 ## 4. Required Kubernetes Resources
@@ -127,7 +110,7 @@ CORS_ALLOWED_ORIGINS: "http://localhost:8080,http://localhost:8090,http://localh
 ### Namespaces
 - `noetl` - Server and workers
 - `gateway` - Gateway service
-- `nats` - NATS JetStream
+- `nats` - NATS JetStream (only for the `nats` tool kind and the e2e auth fixtures)
 - `postgres` - PostgreSQL
 
 ### Services
@@ -178,24 +161,45 @@ data:
 
 The following credentials must be registered in the NoETL catalog for auth playbooks:
 
+Write each credential as JSON and register it with `noetl register credential -f`. This is how
+`automation/gcp_gke/noetl_gke_fresh_stack.yaml` does it.
+
 ### PostgreSQL Credential (`pg_auth`)
 ```bash
-noetl credential create --name pg_auth --type postgres --data '{
-  "db_host": "postgres.postgres.svc.cluster.local",
-  "db_port": "5432",
-  "db_user": "noetl",
-  "db_password": "<password>",
-  "db_name": "noetl"
-}'
+cat > pg_auth.json <<'JSON'
+{
+  "name": "pg_auth",
+  "type": "postgres",
+  "data": {
+    "db_host": "postgres.postgres.svc.cluster.local",
+    "db_port": "5432",
+    "db_user": "noetl",
+    "db_password": "<password>",
+    "db_name": "noetl"
+  }
+}
+JSON
+noetl register credential -f pg_auth.json
 ```
 
 ### NATS Credential (`nats_credential`)
+
+The e2e auth0 fixtures still write sessions to NATS KV and need this credential. The gateway
+itself no longer reads NATS. Whether the fixtures should move to EHDB KV is an open owner decision.
+
 ```bash
-noetl credential create --name nats_credential --type nats --data '{
-  "nats_url": "nats://noetl:noetl@nats.nats.svc.cluster.local:4222",
-  "nats_user": "noetl",
-  "nats_password": "noetl"
-}'
+cat > nats_credential.json <<'JSON'
+{
+  "name": "nats_credential",
+  "type": "nats",
+  "data": {
+    "nats_url": "nats://nats.nats.svc.cluster.local:4222",
+    "nats_user": "<user>",
+    "nats_password": "<password>"
+  }
+}
+JSON
+noetl register credential -f nats_credential.json
 ```
 
 ---
@@ -205,9 +209,10 @@ noetl credential create --name nats_credential --type nats --data '{
 All auth playbooks must be registered in the catalog:
 
 ```bash
-noetl catalog register tests/fixtures/playbooks/api_integration/auth0/auth0_login.yaml
-noetl catalog register tests/fixtures/playbooks/api_integration/auth0/auth0_validate_session.yaml
-noetl catalog register tests/fixtures/playbooks/api_integration/auth0/check_playbook_access.yaml
+# from a checkout of noetl/e2e
+noetl catalog register fixtures/playbooks/api_integration/auth0/auth0_login.yaml
+noetl catalog register fixtures/playbooks/api_integration/auth0/auth0_validate_session.yaml
+noetl catalog register fixtures/playbooks/api_integration/auth0/check_playbook_access.yaml
 ```
 
 ---
@@ -226,19 +231,21 @@ kubectl exec -n noetl deployment/noetl-worker -- curl -s http://noetl.noetl.svc.
 kubectl exec -n noetl deployment/noetl-worker -- curl -s http://gateway.gateway.svc.cluster.local:8090/health
 ```
 
-### Check NATS
+### Check the command bus
 ```bash
-kubectl exec -n nats deployment/nats -- nats stream info NOETL_COMMANDS
+kubectl -n noetl get statefulset noetl-cmdbus-writer
+# prod manifest name is noetl-worker-rust; the Helm chart uses noetl-worker
+kubectl -n noetl logs deploy/noetl-worker-rust --tail=200 | grep -i -E "command.bus|claim"
 ```
 
 ### Check Credentials
 ```bash
-noetl list Credential
+noetl catalog list Credential
 ```
 
 ### Check Auth Playbooks
 ```bash
-noetl catalog list --kind Playbook | grep auth0
+noetl catalog list Playbook | grep auth0
 ```
 
 ---

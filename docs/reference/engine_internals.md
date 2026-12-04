@@ -6,6 +6,14 @@ description: Internal execution model for the NoETL playbook engine, including s
 
 # NoETL Engine Internals
 
+:::caution[Python-era file references]
+File paths here such as `noetl/core/dsl/engine/executor/state.py` belong to the Python engine, which
+noetl/noetl removed in `25bef859` (2026-08-30). The concepts (event-command loop, reference-first
+results, loop handling) carry over to the Rust [server](https://github.com/noetl/server) and
+[worker](https://github.com/noetl/worker), but the file-level details have not been re-checked
+against them.
+:::
+
 ## 1. The Event-Command Loop
 
 The engine is event-driven, not call-stack-driven.

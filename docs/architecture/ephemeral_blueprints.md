@@ -7,6 +7,14 @@ sidebar_position: 1
 
 # Ephemeral Blueprints and the Compute-Data Boundary
 
+:::note[Design record]
+This page was written when NATS JetStream carried server→worker commands. Since noetl/ai-meta#212,
+commands move over the EHDB command bus (per-shard writers). The server and worker refuse
+`NOETL_COMMAND_BUS=nats`, and gateway v3.22 has no NATS client. NATS remains available to
+playbooks as the `nats` tool kind. Where this page treats NATS as the platform transport, read it
+as history or as the design context of the time.
+:::
+
 The foundational principle that the rest of the NoETL architecture
 derives from. New features, deployment changes, integrations, and
 operational reviews should be measured against this page first.

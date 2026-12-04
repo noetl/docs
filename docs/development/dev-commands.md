@@ -10,6 +10,13 @@ For standalone GUI deployment in local kind with direct NoETL API mode (no gatew
 
 ## Hot-Reload Python Code
 
+:::caution[Python-era]
+This section patches `noetl/server/api/v2.py` into the Python server image. The server and worker
+are now Rust binaries ([noetl/server](https://github.com/noetl/server),
+[noetl/worker](https://github.com/noetl/worker)), so there is no Python file to hot-patch. Rebuild
+the image and roll the deployment instead. Kept for history.
+:::
+
 ### Initial Setup (One-time)
 
 ```bash
@@ -45,14 +52,16 @@ kubectl rollout status deployment/noetl-server deployment/noetl-worker -n noetl
 
 ## Update Gateway UI
 
+Run from a [noetl/e2e](https://github.com/noetl/e2e) checkout (the files are in `fixtures/gateway_ui/`):
+
 ```bash
 kubectl create configmap gateway-ui-files -n gateway \
-  --from-file=tests/fixtures/gateway_ui/index.html \
-  --from-file=tests/fixtures/gateway_ui/login.html \
-  --from-file=tests/fixtures/gateway_ui/styles.css \
-  --from-file=tests/fixtures/gateway_ui/app.js \
-  --from-file=tests/fixtures/gateway_ui/auth.js \
-  --from-file=tests/fixtures/gateway_ui/env.js \
+  --from-file=fixtures/gateway_ui/index.html \
+  --from-file=fixtures/gateway_ui/login.html \
+  --from-file=fixtures/gateway_ui/styles.css \
+  --from-file=fixtures/gateway_ui/app.js \
+  --from-file=fixtures/gateway_ui/auth.js \
+  --from-file=fixtures/gateway_ui/env.js \
   --dry-run=client -o yaml | kubectl apply -f -
 
 kubectl rollout restart deployment/gateway-ui -n gateway
@@ -61,7 +70,8 @@ kubectl rollout restart deployment/gateway-ui -n gateway
 ## Update Gateway (Rust)
 
 ```bash
-podman build -t noetl/gateway:dev -f crates/gateway/Dockerfile .
+# from a noetl/gateway checkout (Dockerfile at the repo root)
+podman build -t noetl/gateway:dev -f Dockerfile .
 kind load docker-image noetl/gateway:dev --name noetl
 kubectl rollout restart deployment/gateway -n gateway
 ```
@@ -69,18 +79,14 @@ kubectl rollout restart deployment/gateway -n gateway
 ## Register Playbook
 
 ```bash
-python3 << 'EOF'
-import json
-with open('tests/fixtures/playbooks/api_integration/amadeus_ai_api/amadeus_ai_api.yaml', 'r') as f:
-    content = f.read()
-payload = {"path": "api_integration/amadeus_ai_api", "kind": "Playbook", "content": content}
-with open('/tmp/playbook.json', 'w') as f:
-    json.dump(payload, f)
-EOF
+# from a noetl/e2e checkout
+noetl catalog register fixtures/playbooks/api_integration/amadeus_ai_api/amadeus_ai_api.yaml
 
-curl -X POST http://localhost:8082/api/catalog/register \
-  -H "Content-Type: application/json" \
-  -d @/tmp/playbook.json
+# or over HTTP: POST /api/catalog/register takes {content, resource_type}
+jq -Rs '{content: ., resource_type: "Playbook"}' \
+  fixtures/playbooks/api_integration/amadeus_ai_api/amadeus_ai_api.yaml \
+  | curl -X POST http://localhost:8082/api/catalog/register \
+      -H "Content-Type: application/json" -d @-
 ```
 
 ## Debugging

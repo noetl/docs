@@ -1,5 +1,12 @@
 # NoETL PyPI Publishing Guide
 
+:::caution[Manual publishing is retired]
+The twine-based steps below published the retired Python package. noetl/noetl now ships the PyPI
+package as a maturin-built wrapper around the Rust CLI (`packaging/pypi/`). It is published by
+`.github/workflows/pypi.yml` when a `pypi-v*` tag is pushed (latest `pypi-v5.3.2`), and a
+`verify-release` job runs before `publish` (noetl/ai-meta#400). Do not upload by hand.
+:::
+
 This guide provides detailed instructions for building and publishing the NoETL package to PyPI.
 
 ## Prerequisites

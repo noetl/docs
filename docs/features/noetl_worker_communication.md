@@ -6,6 +6,15 @@ description: Analysis and decision on worker-to-server and worker-to-worker comm
 
 # NoETL Worker Communication Architecture
 
+:::caution[Superseded transport]
+The "Current State" table below describes the NATS era. Since noetl/ai-meta#212 the server
+publishes command notifications to the EHDB command bus (per-shard writers,
+`NOETL_COMMAND_BUS_WRITER_ADDRS`), and workers claim from it (`NOETL_COMMAND_BUS_CLAIM_ADDR`).
+NATS is refused as a command bus by both the server (`src/command_bus.rs`) and the worker. The HTTP
+event path (`POST /api/events`, `POST /api/events/batch`) is unchanged. Read the analysis below as a
+design record.
+:::
+
 ## Current State
 
 Workers communicate with the server via two channels:
