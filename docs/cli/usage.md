@@ -650,7 +650,7 @@ noetl register playbook --directory tests/fixtures/playbooks
 noetl register credential --file credentials/postgres.json
 
 # Register an executable agent playbook
-noetl catalog register automation/agents/kubernetes/runtime.yaml --resource-type agent
+noetl catalog register automation/agents/kubernetes/runtime.yaml   # the resource type is detected from the file
 ```
 
 ### Querying Catalog

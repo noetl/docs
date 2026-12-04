@@ -6,6 +6,16 @@ description: Understanding when to use noetl CLI vs Python direct execution
 
 # noetl CLI Architecture and Usage Patterns
 
+:::caution[Python-era process management]
+Checked against cli v6.4.5: `noetl server start` and `noetl worker start` still spawn
+`python -m noetl.server` and `python -m noetl.worker`, the Python implementation. The
+NoETL server (noetl/server, v3.165.x) and worker (noetl/worker, v6.19.x) in current
+deployments are separate Rust services. The Kubernetes and Podman commands on this page show
+the Python-era setup, not how current clusters run. For the playbook language
+differences between `noetl run -r local` and the server, see
+[Local and Server Dialects](/docs/cli/local_vs_server_dialect).
+:::
+
 ## Overview
 
 NoETL provides two ways to run the server and worker:

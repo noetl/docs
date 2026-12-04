@@ -279,7 +279,7 @@ Register and manage NoETL resources:
 noetl register playbook --file playbook.yaml
 
 # Register credential
-noetl register credential --type postgres --name my_db
+noetl register credential --file credentials/my_db.json
 
 # List catalog
 noetl catalog list playbooks
