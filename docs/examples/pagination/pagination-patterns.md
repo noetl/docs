@@ -1,400 +1,270 @@
 ---
 sidebar_position: 1
 title: Pagination Patterns
-description: HTTP pagination patterns for fetching large datasets
+description: Page through an HTTP API with a tool list, policy rules and do jump
 ---
 
 # Pagination Patterns
 
-NoETL supports multiple HTTP pagination patterns for efficiently fetching large datasets from APIs.
+There is no `loop.pagination` block, and no `continue_while`, `next_page`,
+`merge_strategy` or `max_iterations` keys. The server's parser ignores `loop` keys other
+than `in`, `iterator`, `cursor` and `spec`, and the http tool has no `retry` or `endpoint`
+field.
 
-:::tip[Working Examples]
-Complete, tested pagination playbooks are available in the repository:
-- [tests/fixtures/playbooks/pagination/](https://github.com/noetl/noetl/tree/master/tests/fixtures/playbooks/pagination)
-:::
+To page through an API, put the request in a **tool list**. The worker runs the list as one
+`task_sequence`, and the request item's policy rules decide what happens next:
 
-## Overview
+- `do: jump` with `to: <label>` requests the next page;
+- `then.set` keeps the page number and the collected items in `ctx`;
+- `do: break` ends the list.
 
-When fetching paginated data, use the `loop.pagination` block on HTTP steps:
+Sources: `noetl-tools/src/tools/task_sequence.rs` (4.7.1, the version noetl/worker v6.19.2
+pins) and the server's parser (v3.165.5). Each example below passes the server's
+`/api/dsl/validate` check.
 
-```yaml
-- step: fetch_all_data
-  tool: http
-  method: GET
-  endpoint: "https://api.example.com/data"
-  params:
-    page: 1
-  loop:
-    pagination:
-      type: response_based
-      continue_while: "{{ response.data.hasMore }}"
-      next_page:
-        params:
-          page: "{{ (response.data.page | int) + 1 }}"
-      merge_strategy: append
-      merge_path: data.items
-      max_iterations: 100
-```
-
-## Pagination Types
-
-### Page-Number Pagination
-
-The most common pattern using `page` and `pageSize` parameters:
-
-```yaml
-- step: fetch_assessments
-  tool: http
-  method: GET
-  endpoint: "https://api.example.com/assessments"
-  params:
-    page: 1
-    pageSize: 10
-  loop:
-    pagination:
-      type: response_based
-      continue_while: "{{ response.data.paging.hasMore }}"
-      next_page:
-        params:
-          page: "{{ (response.data.paging.page | int) + 1 }}"
-      merge_strategy: append
-      merge_path: data.data
-      max_iterations: 50
-```
-
-**Use Case:** Most REST APIs, user-facing pagination
-
-**API Response Example:**
-```json
-{
-  "data": [
-    {"id": 1, "name": "Item 1"},
-    {"id": 2, "name": "Item 2"}
-  ],
-  "paging": {
-    "page": 1,
-    "pageSize": 10,
-    "hasMore": true,
-    "total": 35
-  }
-}
-```
-
-### Offset-Based Pagination
-
-SQL-style `offset` and `limit` parameters:
-
-```yaml
-- step: fetch_users
-  tool: http
-  method: GET
-  endpoint: "https://api.example.com/users"
-  params:
-    offset: 0
-    limit: 10
-  loop:
-    pagination:
-      type: response_based
-      continue_while: "{{ response.data.has_more }}"
-      next_page:
-        params:
-          offset: "{{ (response.data.offset | int) + (response.data.limit | int) }}"
-      merge_strategy: append
-      merge_path: data.data
-      max_iterations: 100
-```
-
-**Use Case:** SQL-backed APIs, direct database pagination
-
-**API Response Example:**
-```json
-{
-  "data": [...],
-  "offset": 0,
-  "limit": 10,
-  "total": 100,
-  "has_more": true
-}
-```
-
-### Cursor-Based Pagination
-
-Opaque cursor tokens for stateless navigation:
-
-```yaml
-- step: fetch_events
-  tool: http
-  method: GET
-  endpoint: "https://api.example.com/events"
-  params:
-    cursor: ""
-    limit: 10
-  loop:
-    pagination:
-      type: response_based
-      continue_while: "{{ response.data.next_cursor is defined and response.data.next_cursor }}"
-      next_page:
-        params:
-          cursor: "{{ response.data.next_cursor }}"
-      merge_strategy: append
-      merge_path: data.events
-      max_iterations: 100
-```
-
-**Use Case:** GraphQL APIs, cloud services (AWS, GCP), large datasets
-
-**API Response Example:**
-```json
-{
-  "events": [...],
-  "next_cursor": "eyJpZCI6MTAwfQ==",
-  "has_more": true
-}
-```
-
-## Configuration Options
-
-### Pagination Parameters
-
-| Parameter | Type | Required | Description |
-|-----------|------|----------|-------------|
-| `type` | string | Yes | Pagination type: `response_based` |
-| `continue_while` | string | Yes | Jinja2 condition to continue |
-| `next_page` | object | Yes | Parameters for next request |
-| `merge_strategy` | string | Yes | How to merge results: `append`, `replace` |
-| `merge_path` | string | Yes | JSON path to extract items from response |
-| `max_iterations` | int | No | Safety limit (default: 100) |
-
-### Merge Strategies
-
-**append**: Accumulate items from all pages
-```yaml
-merge_strategy: append
-merge_path: data.items
-# Result: [page1_items..., page2_items..., page3_items...]
-```
-
-**replace**: Only keep last page (useful for summary)
-```yaml
-merge_strategy: replace
-merge_path: data
-# Result: {last_page_data}
-```
-
-## Advanced Patterns
-
-### Pagination with Retry
-
-Handle transient failures during pagination:
-
-```yaml
-- step: fetch_with_retry
-  tool: http
-  method: GET
-  endpoint: "https://api.example.com/flaky-endpoint"
-  params:
-    page: 1
-  retry:
-    max_attempts: 3
-    initial_delay: 1.0
-    backoff_multiplier: 2.0
-    retryable_status_codes: [429, 500, 502, 503, 504]
-  loop:
-    pagination:
-      type: response_based
-      continue_while: "{{ response.data.hasMore }}"
-      next_page:
-        params:
-          page: "{{ (response.data.page | int) + 1 }}"
-      merge_strategy: append
-      merge_path: data.items
-```
-
-### Safety Limits
-
-Prevent infinite loops with `max_iterations`:
-
-```yaml
-- step: limited_fetch
-  tool: http
-  method: GET
-  endpoint: "https://api.example.com/large-dataset"
-  params:
-    page: 1
-  loop:
-    pagination:
-      type: response_based
-      continue_while: "{{ response.data.hasMore }}"
-      next_page:
-        params:
-          page: "{{ (response.data.page | int) + 1 }}"
-      merge_strategy: append
-      merge_path: data.items
-      max_iterations: 5  # Only fetch first 5 pages
-```
-
-**Use Case:** Data sampling, cost control, time-constrained jobs
-
-### Loop with Pagination
-
-Process multiple endpoints, each with pagination:
-
-```yaml
-workflow:
-  - step: start
-    next:
-      - step: fetch_endpoint_data
-
-  - step: fetch_endpoint_data
-    tool:
-      kind: http
-      method: GET
-      url: "{{ current_endpoint.url }}"
-      params:
-        page: 1
-    loop:
-      in: "{{ workload.api_endpoints }}"
-      iterator: current_endpoint
-      mode: sequential
-      pagination:
-        type: response_based
-        continue_while: "{{ response.data.hasMore }}"
-        next_page:
-          params:
-            page: "{{ (response.data.page | int) + 1 }}"
-        merge_strategy: append
-        merge_path: data.items
-    vars:
-      fetched_items: "{{ result.data }}"
-    next:
-      - step: process_data
-
-  - step: process_data
-    tool:
-      kind: python
-      libs: {}
-      args:
-        items: "{{ vars.fetched_items }}"
-        endpoint_name: "{{ current_endpoint.name }}"
-      code: |
-        result = {
-            "endpoint": endpoint_name,
-            "item_count": len(items),
-            "status": "complete"
-        }
-    next:
-      - step: end
-
-  - step: end
-```
-
-## Complete Example
-
-Fetch all users and save to PostgreSQL:
+## Page-number pagination
 
 ```yaml
 apiVersion: noetl.io/v2
 kind: Playbook
 metadata:
-  name: paginated_data_sync
-  path: examples/pagination/sync_users
+  name: paginated_fetch
+  path: examples/pagination/paginated_fetch
 
 workload:
-  api_base_url: "https://api.example.com"
+  api_url: "https://api.example.com"
+  page_size: 10
+  max_pages: 50
 
 workflow:
   - step: start
-    next:
-      - step: fetch_all_users
-
-  - step: fetch_all_users
-    tool: http
-    method: GET
-    endpoint: "{{ workload.api_base_url }}/users"
-    params:
-      page: 1
-      per_page: 100
-    loop:
-      pagination:
-        type: response_based
-        continue_while: "{{ response.data.meta.has_more }}"
-        next_page:
+    tool:
+      - init:
+          kind: noop
+          spec:
+            policy:
+              rules:
+                - else:
+                    then:
+                      do: continue
+                      set:
+                        iter.page: 1
+                        iter.items: []
+      - get_page:
+          kind: http
+          method: GET
+          url: "{{ workload.api_url }}/assessments"
           params:
-            page: "{{ (response.data.meta.page | int) + 1 }}"
-        merge_strategy: append
-        merge_path: data.users
-        max_iterations: 100
-    vars:
-      all_users: "{{ result.data }}"
+            page: "{{ iter.page }}"
+            pageSize: "{{ workload.page_size }}"
+          spec:
+            policy:
+              rules:
+                - when: "{{ output.status == 'error' }}"
+                  then: { do: retry, attempts: 3, backoff: exponential, delay: 1 }
+                - when: "{{ output.data.data.paging.hasMore and iter.page < workload.max_pages }}"
+                  then:
+                    do: jump
+                    to: get_page
+                    set:
+                      iter.items: "{{ iter.items + output.data.data.data }}"
+                      iter.page: "{{ iter.page + 1 }}"
+                - else:
+                    then:
+                      do: break
+                      set:
+                        ctx.items: "{{ iter.items + output.data.data.data }}"
     next:
-      - step: save_to_database
+      arcs:
+        - step: report
 
-  - step: save_to_database
-    tool: postgres
-    auth:
-      type: postgres
-      credential: app_database
-    query: |
-      INSERT INTO users (id, email, name, created_at)
-      SELECT 
-        (u->>'id')::int,
-        u->>'email',
-        u->>'name',
-        (u->>'created_at')::timestamp
-      FROM jsonb_array_elements('{{ vars.all_users | tojson }}'::jsonb) u
-      ON CONFLICT (id) DO UPDATE SET
-        email = EXCLUDED.email,
-        name = EXCLUDED.name
-    vars:
-      rows_affected: "{{ result.data.command_1[0].count }}"
+  - step: report
+    tool:
+      kind: python
+      input:
+        items: "{{ ctx.items }}"
+      code: |
+        result = {"count": len(items)}
     next:
-      - step: log_complete
-
-  - step: log_complete
-    tool: python
-    code: |
-      def main(user_count, rows_affected):
-          return {
-              "status": "complete",
-              "users_fetched": user_count,
-              "rows_affected": rows_affected
-          }
-    args:
-      user_count: "{{ vars.all_users | length }}"
-      rows_affected: "{{ vars.rows_affected }}"
-    next:
-      - step: end
+      arcs:
+        - step: end
 
   - step: end
+    tool:
+      kind: noop
 ```
 
-## Response Format
-
-After pagination completes, the step result contains merged data:
+The API in this example answers:
 
 ```json
 {
-  "id": "task-uuid",
-  "status": "success",
-  "data": [
-    // All items from all pages merged together
-    {"id": 1, "name": "User 1"},
-    {"id": 2, "name": "User 2"},
-    // ... up to max_iterations * page_size items
-  ]
+  "data": [{"id": 1, "name": "Item 1"}, {"id": 2, "name": "Item 2"}],
+  "paging": {"page": 1, "pageSize": 10, "hasMore": true, "total": 35}
 }
 ```
 
-## Best Practices
+How it works:
 
-1. **Always set `max_iterations`**: Prevent runaway pagination
-2. **Use appropriate page sizes**: Balance between requests and payload size
-3. **Handle rate limits**: Add retry configuration for 429 responses
-4. **Log progress**: Use Python steps to track pagination progress
-5. **Test with small limits first**: Validate logic before full fetch
+- Inside a policy, `output.data` is the whole http result, `{status_code, headers, data,
+  body}`. The JSON body is therefore `output.data.data`, and the page's items are
+  `output.data.data.data`.
+- The `iter.page < workload.max_pages` test is the safety limit; nothing else stops a
+  `jump` loop.
+- `then.set` values are written to the running context of the list. They are also sent
+  back to the server, so the next step reads `{{ ctx.items }}`.
+- The page counter and the partial list live in `iter.*`, not `ctx.*`. The server renders
+  a tool-list template before dispatch when it already knows the value. Templates whose
+  values it does not know yet are left for the worker, which renders them again before
+  each item runs. On a non-loop step the server never knows `iter.page`, so the worker
+  re-renders `{{ iter.page }}` after each jump. `ctx.page` can be known to the server, for
+  example on a re-run, and would then be fixed at the value from dispatch time.
+- An `else:` rule needs its `then:` nested under it (`else: { then: { ... } }`).
 
-## See Also
+## Offset pagination
 
-- [HTTP Tool Reference](/docs/reference/tools/http)
-- [HTTP Pagination Quick Reference](/docs/reference/dsl/pagination)
-- [Retry Configuration](/docs/reference/retry_mechanism)
+Only the parameters and the condition change:
+
+```yaml
+      - get_page:
+          kind: http
+          method: GET
+          url: "{{ workload.api_url }}/users"
+          params:
+            offset: "{{ iter.offset }}"
+            limit: 100
+          spec:
+            policy:
+              rules:
+                - when: "{{ output.status == 'error' }}"
+                  then: { do: retry, attempts: 3, backoff: exponential, delay: 1 }
+                - when: "{{ output.data.data.has_more }}"
+                  then:
+                    do: jump
+                    to: get_page
+                    set:
+                      iter.items: "{{ iter.items + output.data.data.data }}"
+                      iter.offset: "{{ iter.offset + 100 }}"
+                - else:
+                    then:
+                      do: break
+                      set:
+                        ctx.items: "{{ iter.items + output.data.data.data }}"
+```
+
+Initialise `iter.offset: 0` in the `init` item instead of `iter.page`.
+
+## Cursor pagination
+
+```yaml
+      - get_page:
+          kind: http
+          method: GET
+          url: "{{ workload.api_url }}/events"
+          params:
+            cursor: "{{ iter.cursor }}"
+            limit: 100
+          spec:
+            policy:
+              rules:
+                - when: "{{ output.status == 'error' }}"
+                  then: { do: retry, attempts: 3, backoff: exponential, delay: 1 }
+                - when: "{{ output.data.data.next_cursor }}"
+                  then:
+                    do: jump
+                    to: get_page
+                    set:
+                      iter.items: "{{ iter.items + output.data.data.events }}"
+                      iter.cursor: "{{ output.data.data.next_cursor }}"
+                - else:
+                    then:
+                      do: break
+                      set:
+                        ctx.items: "{{ iter.items + output.data.data.events }}"
+```
+
+Initialise `iter.cursor: ""` in the `init` item.
+
+## Retry
+
+The first rule in each example retries a failed request. A status outside 200–299 counts
+as an error. To retry only some codes, test `output.data.status_code`:
+
+```yaml
+- when: "{{ output.status == 'error' and output.data.status_code in [429, 500, 502, 503, 504] }}"
+  then: { do: retry, attempts: 5, backoff: exponential, delay: 2 }
+```
+
+`retry` defaults to 3 attempts with `backoff: none`, which does not wait between tries.
+When the attempts run out, the step fails.
+
+## Paginating per item of a loop
+
+Put the same tool list, `init` item included, on a step with `loop:`. Each iteration runs
+its own list, and the item is `{{ iter.<iterator> }}`:
+
+```yaml
+- step: fetch_endpoint
+  loop:
+    in: "{{ workload.api_endpoints }}"
+    iterator: endpoint
+    spec:
+      mode: sequential
+  tool:
+    - init:
+        kind: noop
+        spec:
+          policy:
+            rules:
+              - else:
+                  then: { do: continue, set: { iter.page: 1 } }
+    - get_page:
+        kind: http
+        method: GET
+        url: "{{ iter.endpoint.url }}"
+        params:
+          page: "{{ iter.page }}"
+        spec:
+          policy:
+            rules:
+              - when: "{{ output.data.data.hasMore }}"
+                then:
+                  do: jump
+                  to: get_page
+                  set:
+                    iter.page: "{{ iter.page + 1 }}"
+              - else:
+                  then: { do: break }
+  next:
+    arcs:
+      - step: end
+        when: "{{ event.name == 'loop.done' }}"
+```
+
+The server builds a fresh `iter` for each iteration, holding only the item, `_index` and
+`_total`, so `iter.page` always starts unknown and the worker renders it.
+
+## Writing the rows
+
+Write the collected items in a later step, for example with Postgres:
+
+```yaml
+- step: save
+  tool:
+    kind: postgres
+    auth: pg_app
+    query: |
+      INSERT INTO users (id, email)
+      SELECT (u->>'id')::int, u->>'email'
+      FROM jsonb_array_elements($1::text::jsonb) u
+      ON CONFLICT (id) DO UPDATE SET email = EXCLUDED.email
+    params: ["{{ ctx.items | tojson }}"]
+  next:
+    arcs:
+      - step: end
+```
+
+The result is `{affected_rows}`.
+
+## See also
+
+- [HTTP tool](/docs/reference/tools/http)

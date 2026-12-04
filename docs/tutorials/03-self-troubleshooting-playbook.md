@@ -7,6 +7,21 @@ description: 'Compose a parent playbook that dispatches a failing sub-playbook, 
 
 # Build a self-troubleshooting playbook
 
+:::caution[Not runnable on the Rust worker today]
+This tutorial was written for the Python worker. Its `kind: agent` step uses
+`framework: noetl`, `entrypoint` and `on_failure.troubleshoot`, and the Rust tool
+(noetl-tools 4.7.x) does not implement them: it accepts only `framework: claude`,
+`claude-code` or `remote`, and rejects any other value. It also has no auto-troubleshoot
+hook. `kind: agent` is off by default as well: it needs `NOETL_TOOL_KIND_AGENT=true` on the
+server and `NOETL_WORKER_AGENT_TOOL=true` on the worker.
+
+The YAML below is updated to the playbook format the server accepts (a `start` step,
+`tool: {kind: …}` and `next.arcs`), so with the gate on the playbooks register. The
+agent step will then fail on the worker. Treat the rest of the page as a
+description of the Python-era design until the feature is ported or this tutorial is
+retired.
+:::
+
 This tutorial walks you through composing the full self-troubleshooting
 pattern from scratch: a parent playbook that invokes a failing
 sub-playbook, receives a structured diagnosis attached to the error
@@ -60,18 +75,16 @@ metadata:
     A deliberately-failing canary used by the self-troubleshooting tutorial.
     Always raises a clear, structured error.
 
-executor:
-  profile: distributed
-  version: noetl-runtime/1
-
 workload: {}
 
 workflow:
-  - step: simulate_upstream_5xx
-    tool: http
-    method: GET
-    url: "https://this-host-does-not-exist.example.invalid"
-    timeout_seconds: 5
+  - step: start
+    desc: Call a host that does not resolve
+    tool:
+      kind: http
+      method: GET
+      url: "https://this-host-does-not-exist.example.invalid"
+      timeout_seconds: 5
 ```
 
 The `tool: http` call to a non-resolvable host produces a clean
@@ -100,10 +113,6 @@ metadata:
     failing_canary via the agent runtime with auto-troubleshoot
     enabled, then surfaces the diagnosis through extract_envelope.
 
-executor:
-  profile: distributed
-  version: noetl-runtime/1
-
 workload:
   triage_mcp_server: "mcp/ollama"
   triage_model: "gemma3:4b"
@@ -111,48 +120,48 @@ workload:
   escalate_to: "none"
 
 workflow:
-  - step: trigger_failure
-    tool: agent
-    framework: noetl
-    entrypoint: tutorials/failing_canary
-    on_failure:
-      troubleshoot: true
-      triage_mcp_server: "{{ workload.triage_mcp_server }}"
-      triage_model: "{{ workload.triage_model }}"
-      confidence_threshold: "{{ workload.confidence_threshold }}"
-      escalate_to: "{{ workload.escalate_to }}"
+  - step: start
+    desc: trigger_failure in the original tutorial
+    tool:
+      kind: agent
+      framework: noetl          # Python-worker only; the Rust tool rejects it
+      entrypoint: tutorials/failing_canary
+      on_failure:
+        troubleshoot: true
+        triage_mcp_server: "{{ workload.triage_mcp_server }}"
+        triage_model: "{{ workload.triage_model }}"
+        confidence_threshold: "{{ workload.confidence_threshold }}"
+        escalate_to: "{{ workload.escalate_to }}"
     next:
       arcs:
         - step: extract_envelope
 
   - step: extract_envelope
-    tool: python
-    code: |
-      envelope = trigger_failure if isinstance(trigger_failure, dict) else {}
-      error_block = envelope.get("error") if isinstance(envelope.get("error"), dict) else {}
-      diagnosis = error_block.get("diagnosis") if isinstance(error_block.get("diagnosis"), dict) else {}
+    tool:
+      kind: python
+      input:
+        envelope: "{{ start }}"
+      code: |
+        envelope = envelope if isinstance(envelope, dict) else {}
+        error_block = envelope.get("error") if isinstance(envelope.get("error"), dict) else {}
+        diagnosis = error_block.get("diagnosis") if isinstance(error_block.get("diagnosis"), dict) else {}
 
-      result = {
-        "status": "ok",
-        "smoke_status": "ok",
-        "agent_envelope": envelope,
-        "diagnosis": diagnosis,
-        "summary": (
-          "Canary failed; diagnosed as "
-          f"{diagnosis.get('category', '<no category>')} "
-          f"(confidence {diagnosis.get('confidence', 0.0):.2f}); "
-          f"suggested: {diagnosis.get('suggested_action', '<no suggestion>')}"
-        ),
-      }
-    args:
-      trigger_failure: "{{ trigger_failure }}"
-    next:
-      arcs:
-        - step: end
-
-  - step: end
-    type: end
+        result = {
+          "status": "ok",
+          "agent_envelope": envelope,
+          "diagnosis": diagnosis,
+          "summary": (
+            "Canary failed; diagnosed as "
+            f"{diagnosis.get('category', '<no category>')} "
+            f"(confidence {diagnosis.get('confidence', 0.0):.2f}); "
+            f"suggested: {diagnosis.get('suggested_action', '<no suggestion>')}"
+          ),
+        }
 ```
+
+The server requires the first step to be named `start`, so the agent call that the
+original tutorial named `trigger_failure` is `start` here, and later steps read it as
+`{{ start }}`. A step with no `next` ends the run; no `end` step is needed.
 
 A few points worth noting:
 
@@ -318,51 +327,59 @@ Diagnoses have a `category` field that maps to a small fixed set:
 self-correcting:
 
 ```yaml
-  - step: trigger_failure
-    tool: agent
-    framework: noetl
-    entrypoint: tutorials/failing_canary
-    on_failure:
-      troubleshoot: true
-      triage_mcp_server: "{{ workload.triage_mcp_server }}"
-      triage_model: "{{ workload.triage_model }}"
-    case:
-      - when: "{{ trigger_failure.error.diagnosis.category == 'transient_5xx' }}"
-        next: retry_after_backoff
-      - when: "{{ trigger_failure.error.diagnosis.category == 'auth' }}"
-        next: fail_loud
-      - when: "{{ trigger_failure.error.diagnosis.category == 'rate_limit' }}"
-        next: schedule_retry
-      - default:
-          next: extract_envelope
+  - step: start
+    tool:
+      kind: agent
+      framework: noetl          # Python-worker only
+      entrypoint: tutorials/failing_canary
+      on_failure:
+        troubleshoot: true
+        triage_mcp_server: "{{ workload.triage_mcp_server }}"
+        triage_model: "{{ workload.triage_model }}"
+    next:
+      spec: { mode: exclusive }
+      arcs:
+        - step: retry_after_backoff
+          when: "{{ output.error.diagnosis.category == 'transient_5xx' }}"
+        - step: fail_loud
+          when: "{{ output.error.diagnosis.category == 'auth' }}"
+        - step: schedule_retry
+          when: "{{ output.error.diagnosis.category == 'rate_limit' }}"
+        - step: extract_envelope
 
   - step: retry_after_backoff
-    tool: python
-    code: |
-      import time
-      time.sleep(5)
-      result = {"action": "retried after 5s backoff"}
-    next: extract_envelope
+    tool:
+      kind: python
+      code: |
+        import time
+        time.sleep(5)
+        result = {"action": "retried after 5s backoff"}
+    next:
+      arcs:
+        - step: extract_envelope
 
   - step: fail_loud
-    tool: python
-    code: |
-      raise RuntimeError(
-          f"Auth failure diagnosed: {diagnosis.get('root_cause')}"
-      )
-    args:
-      diagnosis: "{{ trigger_failure.error.diagnosis }}"
+    tool:
+      kind: python
+      input:
+        diagnosis: "{{ start.error.diagnosis }}"
+      code: |
+        raise RuntimeError(f"Auth failure diagnosed: {diagnosis.get('root_cause')}")
 
   - step: schedule_retry
-    tool: python
-    code: |
-      result = {"action": "deferred to retry queue"}
-    next: extract_envelope
+    tool:
+      kind: python
+      code: |
+        result = {"action": "deferred to retry queue"}
+    next:
+      arcs:
+        - step: extract_envelope
 ```
 
-The `case` block evaluates against `call.done` (since the agent envelope
-is the contract; the step itself doesn't fail even though the
-sub-execution did). Each branch handles a different diagnosis category
+The arcs are evaluated after the step completes, in order, and the first true one is
+taken (`mode: exclusive`); the last arc has no `when` and acts as the default. In the
+original design the agent envelope was the contract, so the step itself did not fail even
+though the sub-execution did. On the current server a failed step does not follow its arcs. Each branch handles a different diagnosis category
 appropriately. This is the building block for self-correcting workflows
 — the diagnosis is structured enough that branching logic can be
 written against it.
@@ -399,7 +416,7 @@ a usable diagnosis dict.
 You built a complete self-troubleshooting playbook by composing four
 contracts: the agent envelope, the `kind: agent` carve-out, the
 auto-troubleshoot hook, and event projection preservation. The diagnosis
-dict is structured well enough to drive `case` branching, which means
+dict is structured well enough to drive `next.arcs` branching, which means
 your playbooks can become self-correcting without you writing any
 backend-specific failure-handling code.
 

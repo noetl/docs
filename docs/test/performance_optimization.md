@@ -1,5 +1,14 @@
 # Regression Test Performance Optimization
 
+:::caution[Historical, Python runtime]
+This page records an optimisation made on the Python runtime. The examples on it are updated
+to the forms server v3.165 accepts, but several settings in the tables and troubleshooting
+notes do not exist on the current server: `loop.mode: async`, `loop.concurrency` and a
+step `retry:` block. Today parallelism comes from `loop.spec.mode: parallel`, which
+dispatches every item at once. `loop.spec.max_in_flight` is parsed but does not limit
+anything yet, and retries are policy rules on a tool-list item.
+:::
+
 ## Problem
 
 The original `master_regression_test.yaml` runs **52 playbooks sequentially** using event-driven flow control (`case` + `when` + `then` + `next`). Each playbook waits for the previous one to complete before starting, resulting in:
@@ -24,22 +33,23 @@ Sequential execution with event-driven routing:
   tool:
     kind: playbook
     path: test1
-  case:
-    - when: "{{ event.name == 'call.done' }}"
-      then:
-        - next:
-            - step: test2
+    return_step: end        # wait for the child to finish
+  next:
+    arcs:
+      - step: test2
 
 - step: test2
   tool:
     kind: playbook
     path: test2
-  case:
-    - when: "{{ event.name == 'call.done' }}"
-      then:
-        - next:
-            - step: test3
+    return_step: end
+  next:
+    arcs:
+      - step: test3
 ```
+
+(The original used `case:` blocks on `call.done`; the current server refuses `case:` and
+evaluates `next.arcs` after the step completes.)
 
 This pattern creates a **dependency chain** where test2 can't start until test1 completes, test3 can't start until test2 completes, etc.
 
@@ -50,27 +60,33 @@ The optimized `master_regression_test_parallel.yaml` uses NoETL's **iterator wit
 ```yaml
 - step: run_tests_parallel
   desc: "Run all test playbooks in parallel"
-  tool:
-    kind: playbook
-    path: "{{ test_playbook }}"
-    retry:
-      max_attempts: 2
-      retry_on: ["timeout"]
   loop:
     in: "{{ workload.test_playbooks }}"
     iterator: test_playbook
-    mode: async              # Parallel execution
-    concurrency: 10          # Limit concurrent executions
+    spec:
+      mode: parallel          # dispatch every item at once
+  tool:
+    - run:
+        kind: playbook
+        path: "{{ iter.test_playbook }}"
+        return_step: end
+        spec:
+          policy:
+            rules:
+              - when: "{{ output.status == 'error' }}"
+                then: { do: retry, attempts: 2 }
   next:
-    - step: generate_summary
+    arcs:
+      - step: generate_summary
+        when: "{{ event.name == 'loop.done' }}"
 ```
 
 ### Key Configuration
 
 | Parameter | Value | Impact |
 |-----------|-------|--------|
-| `mode: async` | Parallel execution | All playbooks run concurrently (up to concurrency limit) |
-| `concurrency: 10` | Max 10 concurrent | Prevents overwhelming the worker pool |
+| `loop.spec.mode: parallel` | Parallel execution | Every playbook is dispatched at once |
+| (`concurrency: 10` in the original) | — | Not supported on the current server; there is no in-flight limit |
 | `loop.in` | Array of playbook paths | Single declaration of all tests |
 | `iterator` | Variable name | Each iteration gets the playbook path |
 
@@ -279,22 +295,38 @@ AND node_name LIKE 'setup%';
 Run tests in logical groups with different concurrency levels:
 
 ```yaml
-# Fast tests: high concurrency
+# Fast tests
 - step: run_fast_tests
   loop:
     in: "{{ workload.fast_tests }}"
-    mode: async
-    concurrency: 20
+    iterator: test
+    spec:
+      mode: parallel
+  tool:
+    kind: playbook
+    path: "{{ iter.test }}"
+    return_step: end
+  next:
+    arcs:
+      - step: run_slow_tests
+        when: "{{ event.name == 'loop.done' }}"
 
-# Slow tests: lower concurrency
+# Slow tests, one at a time
 - step: run_slow_tests
   loop:
     in: "{{ workload.slow_tests }}"
-    mode: async
-    concurrency: 5
+    iterator: test
+    spec:
+      mode: sequential
+  tool:
+    kind: playbook
+    path: "{{ iter.test }}"
+    return_step: end
 ```
 
-### Dynamic Concurrency
+A per-group concurrency limit would need `max_in_flight` to be enforced; it is not today.
+
+### Dynamic Concurrency (idea, not implemented)
 Adjust concurrency based on available workers:
 
 ```yaml
@@ -302,7 +334,7 @@ workload:
   concurrency: "{{ (worker_count * 0.8) | int }}"  # 80% of workers
 ```
 
-### Test Sharding
+### Test Sharding (idea, not implemented; there is no `shard` filter)
 Split tests across multiple regression playbook executions:
 
 ```yaml

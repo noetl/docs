@@ -1,5 +1,11 @@
 # NoETL Test Playbooks
 
+:::note
+The fixtures described here come from the Python-era `tests/fixtures/playbooks/` tree. The
+snippets below are rewritten in the forms server v3.165 accepts (`tool: {kind: …}`,
+`next.arcs`, `loop:`); the fixtures themselves may still use the older `type:` forms.
+:::
+
 This directory contains detailed documentation for the three primary test playbooks that demonstrate different aspects of NoETL's workflow execution capabilities.
 
 ## Overview
@@ -33,31 +39,51 @@ Validates the core execution control mechanisms of NoETL:
 
 ### Key Features Tested
 - **Conditional Routing**: `when:` clauses with Jinja template evaluation
-- **Parallel Fanout**: Multiple `next` steps without conditions
-- **Workbook Actions**: `type: workbook` step resolution by action name
+- **Parallel Fanout**: an inclusive router (`next.spec.mode: inclusive`)
+- **Workbook Actions**: `tool: {kind: workbook, name: …}` resolved by name
 - **Temperature-based Logic**: Dynamic routing based on `workload.temperature_c`
 
 ### Test Scenarios
 ```yaml
-# Conditional branching example
-- step: check_temperature
-  type: workbook
-  name: evaluate_temperature
-  next:
-    - step: hot_weather_path
-      when: "{{ workload.temperature_c >= 25 }}"
-    - step: cold_weather_path  
-      when: "{{ workload.temperature_c < 25 }}"
+workbook:
+  - name: evaluate_temperature
+    tool: { kind: python, code: "result = {'ok': True}" }
+  - name: process_data
+    tool: { kind: python, code: "result = {'ok': True}" }
 
-# Parallel execution example  
-- step: parallel_processing
-  type: workbook
-  name: process_data
+workflow:
+# Conditional branching example
+- step: start
+  tool: { kind: noop }
+  next: { arcs: [{ step: check_temperature }] }
+
+- step: check_temperature
+  tool:
+    kind: workbook
+    name: evaluate_temperature
   next:
-    - step: process_logs        # No 'when' = always execute
-    - step: process_metrics     # No 'when' = always execute
-    - step: process_alerts      # No 'when' = always execute
+    spec: { mode: exclusive }
+    arcs:
+      - step: hot_weather_path
+        when: "{{ workload.temperature_c >= 25 }}"
+      - step: cold_weather_path
+
+# Parallel execution example
+- step: parallel_processing
+  tool:
+    kind: workbook
+    name: process_data
+  next:
+    spec: { mode: inclusive }   # take every arc
+    arcs:
+      - step: process_logs
+      - step: process_metrics
+      - step: process_alerts
 ```
+
+A router is exclusive unless `next.spec.mode` is `inclusive`, so a fan-out needs
+`mode: inclusive` (or `next: [process_logs, process_metrics, process_alerts]`). The
+`workbook:` entries are placeholders; a step reaches one with `tool: {kind: workbook, name: …}`.
 
 ### Make Targets
 ```bash
@@ -201,7 +227,7 @@ Sub-Playbook (user_profile_scorer.yaml)
 ```
 
 ### Key Features Tested
-- **Iterator with Playbook Task**: `type: iterator` calling sub-playbooks
+- **Loop with Playbook Tool**: a `loop:` step whose tool is `kind: playbook`
 - **Context Passing**: Data flow from parent to child playbooks
 - **Result Collection**: Aggregating sub-playbook outputs
 - **Business Logic**: Complex scoring algorithms with weighted factors
@@ -210,38 +236,51 @@ Sub-Playbook (user_profile_scorer.yaml)
 ### Iterator Configuration
 ```yaml
 - step: process_users
-  type: iterator
-  collection: "{{ workload.users }}"
-  element: user
-  task:
-    type: playbook
+  loop:
+    in: "{{ workload.users }}"
+    iterator: user
+  tool:
+    kind: playbook
     path: tests/fixtures/playbooks/playbook_composition/user_profile_scorer
-    pass:
-      user_data: "{{ user }}"
+    input:
+      user_data: "{{ iter.user }}"
       execution_context: "{{ execution_id }}"
+    return_result: true
+  next:
+    arcs:
+      - step: end
+        when: "{{ event.name == 'loop.done' }}"
 ```
+
+The loop step's result is the list of iteration results.
 
 ### Sub-Playbook Workflow
 ```yaml
-# Input validation
-- step: extract_user_data
-  type: workbook
-  name: validate_input
+workbook:
+  - { name: validate_input, tool: { kind: python, code: "result = {}" } }
+  - { name: compute_weighted_scores, tool: { kind: python, code: "result = {}" } }
+  - { name: determine_user_category, tool: { kind: python, code: "result = {}" } }
+  - { name: prepare_output, tool: { kind: python, code: "result = {}" } }
 
-# Scoring calculations  
+workflow:
+# Input validation
+- step: start
+  tool: { kind: workbook, name: validate_input }
+  next: { arcs: [{ step: calculate_scores }] }
+
+# Scoring calculations
 - step: calculate_scores
-  type: workbook
-  name: compute_weighted_scores
+  tool: { kind: workbook, name: compute_weighted_scores }
+  next: { arcs: [{ step: assign_category }] }
 
 # Category determination
 - step: assign_category
-  type: workbook  
-  name: determine_user_category
+  tool: { kind: workbook, name: determine_user_category }
+  next: { arcs: [{ step: format_result }] }
 
 # Result formatting
 - step: format_result
-  type: workbook
-  name: prepare_output
+  tool: { kind: workbook, name: prepare_output }
 ```
 
 ### Make Targets

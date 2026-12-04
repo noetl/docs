@@ -37,18 +37,21 @@ Create `widget_render_tutorial.yaml` somewhere in your playbook
 workspace:
 
 ```yaml
-apiVersion: noetl.io/v1
+apiVersion: noetl.io/v2
 kind: Playbook
 metadata:
-  name: tutorials/widget_render_tutorial
+  name: widget_render_tutorial
   path: tutorials/widget_render_tutorial
   version: "0.1.0"
-spec:
-  workflow:
-    - step: render_summary
-      tool: python
+
+workflow:
+  - step: start
+    desc: Emit a widget render descriptor
+    tool:
+      kind: python
+      input:
+        execution_id: "{{ execution_id }}"
       code: |
-        execution_id = context.get("execution_id", "current execution")
         result = {
           "status": "ready",
           "summary": "Widget render tutorial payload is ready.",
@@ -86,6 +89,8 @@ spec:
           }
         }
 ```
+
+The `input` keys become Python globals, so `execution_id` holds the execution's id.
 
 The important part is the `render` object:
 

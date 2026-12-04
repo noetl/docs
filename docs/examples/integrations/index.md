@@ -23,8 +23,9 @@ Complete integration playbooks are available in the repository:
 - **Google Secret Manager**: Secure secrets access with OAuth tokens
 
 ### Cloud Storage
-- **Google Cloud Storage**: Upload, download, and list objects
-- **DuckDB + GCS**: Analytics with cloud storage integration
+- **DuckDB + GCS**: Analytics over files in cloud storage, with DuckDB's own `gs://` support
+- **Google Cloud Storage**: the server accepts `kind: gcs`, but the worker has no `gcs`
+  executor yet, so such a step fails; use DuckDB, `http` with `gcp_adc` auth, or Python
 
 ### Quantum Workloads
 - **Quantum Networking Runner**: Bell-state workflow via NVIDIA simulator mode or IBM Runtime API mode
@@ -40,15 +41,23 @@ NoETL's HTTP tool makes it easy to integrate with any REST API:
 
 ```yaml
 - step: call_api
-  tool: http
-  method: POST
-  endpoint: "https://api.example.com/endpoint"
-  headers:
-    Authorization: "Bearer {{ keychain.api_token }}"
-    Content-Type: application/json
-  payload:
-    data: "{{ workload.data }}"
+  tool:
+    kind: http
+    method: POST
+    url: "https://api.example.com/endpoint"
+    auth: example_api        # a registered credential of type bearer, api_key or basic
+    headers:
+      Content-Type: application/json
+    json:
+      data: "{{ workload.data }}"
+  next:
+    arcs:
+      - step: end
 ```
+
+The worker fetches the `example_api` credential and adds the matching `Authorization` (or
+API key) header. Use `url`, not `endpoint`, and `json` (or `form`, `body`) for the request
+body; `payload` is not read by the `http` tool.
 
 See the [HTTP Tool Reference](/docs/reference/tools/http) for more details.
 

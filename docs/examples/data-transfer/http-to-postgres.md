@@ -6,28 +6,31 @@ description: Transfer data from HTTP APIs to PostgreSQL databases
 
 # HTTP to PostgreSQL Data Transfer
 
-This guide demonstrates various patterns for transferring data from HTTP APIs to PostgreSQL databases.
+This page shows several ways to move data from an HTTP API into PostgreSQL. Every
+playbook here passes the server's validator (server v3.165.5). They use the format the
+server accepts: `apiVersion: noetl.io/v2`, a step named `start`, a `tool` with a `kind`
+on every step, and `next.arcs` for routing.
 
-:::tip[Working Examples]
-Complete, tested data transfer playbooks are available in the repository:
-- [tests/fixtures/playbooks/data_transfer/](https://github.com/noetl/noetl/tree/master/tests/fixtures/playbooks/data_transfer)
-:::
+`pg_demo` is a credential of type `postgres`, registered on the server. The worker fills in
+host, port, user, password and database from it (`auth: pg_demo`).
 
-## Pattern Overview
+## Pattern overview
 
-| Pattern | Complexity | Best For |
-|---------|------------|----------|
-| Transfer Tool | Low | Simple field mapping, production ETL |
-| Python Batch | Medium | Custom transformations |
-| Iterator | High | Large datasets, per-record logic |
-| Direct SQL | Low | Quick prototypes |
+| Pattern | Best for |
+|---|---|
+| Transfer tool | Plain field mapping, no code |
+| Python transform | Custom cleanup and validation before the insert |
+| Loop | One insert per record, per-record failures |
+| Direct SQL | Keeping the raw JSON |
+| Paginated API | APIs that return the data in pages |
+| Fan-out | Writing the same data to two places in parallel |
 
-## Transfer Tool Pattern
+## Transfer tool
 
-The simplest approach using NoETL's built-in transfer tool:
+`kind: transfer` reads the rows and writes them in chunks, in one step:
 
 ```yaml
-apiVersion: noetl.io/v1
+apiVersion: noetl.io/v2
 kind: Playbook
 metadata:
   name: http_to_postgres_transfer
@@ -39,45 +42,48 @@ workload:
 
 workflow:
   - step: start
-    next:
-      - step: transfer_data
-
-  - step: transfer_data
-    tool: transfer
-    source:
-      type: http
-      url: "{{ workload.api_url }}"
-      method: GET
-    target:
-      type: postgres
-      auth:
+    tool:
+      kind: transfer
+      source:
+        type: http
+        url: "{{ workload.api_url }}"
+        method: GET
+      target:
         type: postgres
-        credential: pg_demo
-      table: "{{ workload.target_table }}"
-      mode: insert
-    mapping:
-      post_id: id
-      user_id: userId
-      title: title
-      body: body
+        auth: pg_demo
+        table: "{{ workload.target_table }}"
+        mapping:
+          post_id: id
+          user_id: userId
+          title: title
+          body: body
+      chunk_size: 500
+      mode: append
     next:
-      - step: end
+      arcs:
+        - step: end
 
   - step: end
+    tool:
+      kind: noop
 ```
 
-**Advantages:**
-- No code required
-- Declarative field mapping
-- Built-in error handling
-- Automatic batching
+- `mapping` goes under `target`. Its keys are target columns; its values are source fields.
+- `mode` is `append` (default) or `replace` (clears the table first). `upsert` is
+  accepted but currently writes like `append`, so re-running this playbook adds duplicate rows
+  unless the table has a unique key.
+- If the rows sit inside the response, for example under `{"data": [...]}`, set
+  `source.data_path`.
 
-## Python Batch Pattern
+See the [Transfer tool reference](/docs/reference/tools/transfer) for the supported
+source and target pairs.
 
-For custom transformations and validation:
+## Python transform
+
+Fetch, clean up in Python, then insert the whole batch with one statement:
 
 ```yaml
-apiVersion: noetl.io/v1
+apiVersion: noetl.io/v2
 kind: Playbook
 metadata:
   name: http_to_postgres_python
@@ -88,82 +94,77 @@ workload:
 
 workflow:
   - step: start
+    tool:
+      kind: http
+      method: GET
+      url: "{{ workload.api_url }}"
     next:
-      - step: fetch_data
-
-  - step: fetch_data
-    tool: http
-    method: GET
-    endpoint: "{{ workload.api_url }}"
-    vars:
-      posts: "{{ result.data }}"
-    next:
-      - step: transform_data
+      arcs:
+        - step: transform_data
 
   - step: transform_data
     tool:
       kind: python
+      input:
+        posts: "{{ start.data }}"
       code: |
-      def main(posts):
-          """Transform and validate posts data."""
-          transformed = []
-          for post in posts:
-              # Validate required fields
-              if not post.get('id') or not post.get('title'):
-                  continue
-              
-              transformed.append({
-                  'post_id': post['id'],
-                  'user_id': post.get('userId', 0),
-                  'title': post['title'][:255],  # Truncate if needed
-                  'body': post.get('body', '')[:1000],
-                  'word_count': len(post.get('body', '').split())
-              })
-          
-          return {'records': transformed, 'count': len(transformed)}
-    args:
-      posts: "{{ vars.posts }}"
-    vars:
-      transformed_posts: "{{ result.data.records }}"
+        def main(posts):
+            records = []
+            for post in posts:
+                if not post.get("id") or not post.get("title"):
+                    continue
+                body = post.get("body", "")
+                records.append({
+                    "post_id": post["id"],
+                    "user_id": post.get("userId", 0),
+                    "title": post["title"][:255],
+                    "body": body[:1000],
+                    "word_count": len(body.split()),
+                })
+            return {"records": records, "count": len(records)}
     next:
-      - step: insert_data
+      arcs:
+        - step: insert_data
 
   - step: insert_data
     tool:
       kind: postgres
-      auth:
-      type: postgres
-      credential: pg_demo
-    query: |
-      INSERT INTO public.posts (post_id, user_id, title, body, word_count)
-      SELECT 
-        (p->>'post_id')::int,
-        (p->>'user_id')::int,
-        p->>'title',
-        p->>'body',
-        (p->>'word_count')::int
-      FROM jsonb_array_elements('{{ vars.transformed_posts | tojson }}'::jsonb) p
-      ON CONFLICT (post_id) DO UPDATE SET
-        title = EXCLUDED.title,
-        body = EXCLUDED.body,
-        word_count = EXCLUDED.word_count
-      RETURNING post_id;
-    vars:
-      inserted_count: "{{ result.data.command_1 | length }}"
+      auth: pg_demo
+      query: |
+        INSERT INTO public.posts (post_id, user_id, title, body, word_count)
+        SELECT (p->>'post_id')::int, (p->>'user_id')::int, p->>'title', p->>'body',
+               (p->>'word_count')::int
+        FROM jsonb_array_elements($1::text::jsonb) p
+        ON CONFLICT (post_id) DO UPDATE SET
+          title = EXCLUDED.title, body = EXCLUDED.body, word_count = EXCLUDED.word_count
+      params: ["{{ transform_data.records | tojson }}"]
     next:
-      - step: end
+      arcs:
+        - step: end
 
   - step: end
+    tool:
+      kind: noop
 ```
 
-**Advantages:**
-- Full control over transformations
-- Custom validation logic
-- Dynamic field generation
+- An `http` result is `{status_code, headers, data, body}`; `{{ start.data }}` is the parsed
+  response body.
+- The Python `main(**input)` return value is the step result, so the next step reads
+  `{{ transform_data.records }}`.
+- The batch goes in as a single `$1` parameter. It is not pasted into the SQL, so quotes
+  in the data cannot break the statement.
+- Parameters are bound with their JSON type: a whole number binds as `bigint`, a decimal
+  as `double precision`, `true`/`false` as `boolean`, and anything else as text. Postgres
+  does not convert a bound value to another type, so cast in SQL: write `$1::bigint` when
+  the column is `integer`, and `$1::text::jsonb` for JSON. A rendered value that looks like a
+  number becomes a number, even when the template is quoted, and an empty string becomes
+  `NULL`.
+- An `INSERT` without a `SELECT`/`WITH` at the start returns `{affected_rows}`. To get rows
+  back, wrap it: `WITH ins AS (INSERT … RETURNING post_id) SELECT post_id FROM ins`.
 
-## Loop Pattern
+## Loop
 
-For large datasets or per-record processing:
+Insert one record per iteration:
 
 ```yaml
 apiVersion: noetl.io/v2
@@ -177,57 +178,51 @@ workload:
 
 workflow:
   - step: start
-    next:
-      - step: fetch_data
-
-  - step: fetch_data
     tool:
       kind: http
       method: GET
       url: "{{ workload.api_url }}"
-    vars:
-      all_posts: "{{ result.data }}"
     next:
-      - step: insert_posts
+      arcs:
+        - step: insert_posts
 
   - step: insert_posts
+    loop:
+      in: "{{ start.data }}"
+      iterator: post
+      spec:
+        mode: sequential
     tool:
       kind: postgres
-      auth:
-        type: postgres
-        credential: pg_demo
+      auth: pg_demo
       query: |
         INSERT INTO public.posts (post_id, user_id, title, body)
-        VALUES (
-          {{ current_post.id }},
-          {{ current_post.userId }},
-          '{{ current_post.title | replace("'", "''") }}',
-          '{{ current_post.body | replace("'", "''") }}'
-        )
-        ON CONFLICT (post_id) DO UPDATE SET
-          title = EXCLUDED.title,
-          body = EXCLUDED.body;
-    loop:
-      in: "{{ vars.all_posts }}"
-      iterator: current_post
-      mode: sequential
+        VALUES ($1::bigint, $2::bigint, $3, $4)
+        ON CONFLICT (post_id) DO UPDATE SET title = EXCLUDED.title, body = EXCLUDED.body
+      params:
+        - "{{ iter.post.id }}"
+        - "{{ iter.post.userId }}"
+        - "{{ iter.post.title }}"
+        - "{{ iter.post.body }}"
     next:
-      - step: end
+      arcs:
+        - step: end
+          when: "{{ event.name == 'loop.done' }}"
 
   - step: end
+    tool:
+      kind: noop
 ```
 
-**Advantages:**
-- Lower memory footprint
-- Per-record error handling
-- Progress tracking
+- `mode` goes under `loop.spec`. Use `parallel` to dispatch every item at once.
+- The loop step's arcs are evaluated when the loop finishes (`loop.done`).
 
-## Direct SQL Pattern
+## Direct SQL
 
-Quick prototyping with direct JSON insertion:
+Store the raw response as one JSONB row:
 
 ```yaml
-apiVersion: noetl.io/v1
+apiVersion: noetl.io/v2
 kind: Playbook
 metadata:
   name: http_to_postgres_direct
@@ -238,48 +233,36 @@ workload:
 
 workflow:
   - step: start
-    next:
-      - step: fetch_and_insert
-
-  - step: fetch_and_insert
     tool:
       kind: http
       method: GET
-      endpoint: "{{ workload.api_url }}"
-    vars:
-      raw_data: "{{ result.data }}"
+      url: "{{ workload.api_url }}"
     next:
-      - step: bulk_insert
+      arcs:
+        - step: bulk_insert
 
   - step: bulk_insert
     tool:
       kind: postgres
-      auth:
-      type: postgres
-      credential: pg_demo
-    query: |
-      INSERT INTO public.posts_raw (data, fetched_at)
-      VALUES (
-        '{{ vars.raw_data | tojson }}'::jsonb,
-        NOW()
-      );
+      auth: pg_demo
+      query: "INSERT INTO public.posts_raw (data, fetched_at) VALUES ($1::text::jsonb, NOW())"
+      params: ["{{ start.data | tojson }}"]
     next:
-      - step: end
+      arcs:
+        - step: end
 
   - step: end
+    tool:
+      kind: noop
 ```
 
-**Advantages:**
-- Minimal configuration
-- Fast prototyping
-- Preserves raw data
+## Paginated API
 
-## Paginated API Transfer
-
-For APIs with pagination:
+There is no `loop.pagination` block. Page through an API with a tool list and policy rules
+(`do: jump`), then save what was collected:
 
 ```yaml
-apiVersion: noetl.io/v1
+apiVersion: noetl.io/v2
 kind: Playbook
 metadata:
   name: paginated_api_transfer
@@ -287,87 +270,78 @@ metadata:
 
 workload:
   api_base: "https://api.example.com"
+  max_pages: 50
 
 workflow:
   - step: start
-    next:
-      - step: fetch_all_pages
-
-  - step: fetch_all_pages
     tool:
-      kind: http
-      method: GET
-      url: "{{ workload.api_base }}/items"
-      params:
-        page: 1
-        per_page: 100
-    loop:
-      pagination:
-        type: response_based
-        continue_while: "{{ response.data.meta.has_more }}"
-        next_page:
+      - init:
+          kind: noop
+          spec:
+            policy:
+              rules:
+                - else:
+                    then:
+                      do: continue
+                      set:
+                        iter.page: 1
+                        iter.items: []
+      - get_page:
+          kind: http
+          method: GET
+          url: "{{ workload.api_base }}/items"
           params:
-            page: "{{ (response.data.meta.page | int) + 1 }}"
-        merge_strategy: append
-        merge_path: data.items
-        max_iterations: 50
-    vars:
-      all_items: "{{ result.data }}"
+            page: "{{ iter.page }}"
+            per_page: 100
+          spec:
+            policy:
+              rules:
+                - when: "{{ output.status == 'error' }}"
+                  then: { do: retry, attempts: 3, backoff: exponential, delay: 1.0 }
+                - when: "{{ output.data.data.meta.has_more and iter.page < workload.max_pages }}"
+                  then:
+                    do: jump
+                    to: get_page
+                    set:
+                      iter.items: "{{ iter.items + output.data.data.items }}"
+                      iter.page: "{{ iter.page + 1 }}"
+                - else:
+                    then:
+                      do: break
+                      set:
+                        ctx.items: "{{ iter.items + output.data.data.items }}"
     next:
-      - step: batch_insert
+      arcs:
+        - step: insert_items
 
-  - step: batch_insert
-    tool:
-      kind: python
-      libs: {}
-      args:
-        items: "{{ vars.all_items }}"
-        batch_size: 1000
-      code: |
-        batches = []
-        for i in range(0, len(items), batch_size):
-            batches.append(items[i:i+batch_size])
-        result = {
-            'batches': batches,
-            'total_items': len(items),
-            'batch_count': len(batches)
-        }
-    vars:
-      batches: "{{ result.batches }}"
-    next:
-      - step: insert_batches
-
-  - step: insert_batches
+  - step: insert_items
     tool:
       kind: postgres
-      auth:
-        type: postgres
-        credential: pg_demo
+      auth: pg_demo
       query: |
         INSERT INTO public.items (id, name, value, updated_at)
-        SELECT 
-          (item->>'id')::int,
-          item->>'name',
-          (item->>'value')::numeric,
-          NOW()
-        FROM jsonb_array_elements('{{ current_batch | tojson }}'::jsonb) item
+        SELECT (item->>'id')::int, item->>'name', (item->>'value')::numeric, NOW()
+        FROM jsonb_array_elements($1::text::jsonb) item
         ON CONFLICT (id) DO UPDATE SET
-          name = EXCLUDED.name,
-          value = EXCLUDED.value,
-          updated_at = EXCLUDED.updated_at;
-    loop:
-      in: "{{ vars.batches }}"
-      iterator: current_batch
-      mode: sequential
+          name = EXCLUDED.name, value = EXCLUDED.value, updated_at = EXCLUDED.updated_at
+      params: ["{{ ctx.items | tojson }}"]
     next:
-      - step: end
+      arcs:
+        - step: end
 
   - step: end
+    tool:
+      kind: noop
 ```
 
-## Multi-Database Transfer
+Inside a policy rule `output` is an envelope: `output.status` is `success` or `error`,
+and `output.data` is the whole tool result, so a response body field is
+`output.data.data.<field>`. [Pagination Patterns](/docs/examples/pagination/pagination-patterns)
+explains why the counter lives in `iter.*` and covers offset and cursor APIs.
 
-Transfer to multiple databases in parallel:
+## Fan-out to two databases
+
+An inclusive router starts every matching arc, so both inserts run in parallel:
 
 ```yaml
 apiVersion: noetl.io/v2
@@ -381,98 +355,85 @@ workload:
 
 workflow:
   - step: start
-    next:
-      - step: fetch_data
-
-  - step: fetch_data
     tool:
       kind: http
       method: GET
       url: "{{ workload.api_url }}"
-    vars:
-      data: "{{ result.data }}"
     next:
-      - step: postgres_insert
-      - step: analytics_insert  # Parallel execution
+      spec: { mode: inclusive }
+      arcs:
+        - step: postgres_insert
+        - step: duckdb_insert
 
   - step: postgres_insert
     tool:
       kind: postgres
-      auth:
-      type: postgres
-      credential: pg_primary
-    query: |
-      INSERT INTO app_data.records (data, source)
-      VALUES ('{{ vars.data | tojson }}'::jsonb, 'api')
-    next:
-      - step: end
+      auth: pg_primary
+      query: "INSERT INTO app_data.records (data, source) VALUES ($1::text::jsonb, 'api')"
+      params: ["{{ start.data | tojson }}"]
 
-  - step: analytics_insert
-    tool: duckdb
-    auth:
-      type: gcs
-      credential: gcp_service_account
-    query: |
-      COPY (
-        SELECT 
-          value->>'id' as id,
-          value->>'name' as name,
-          current_timestamp as ingested_at
-        FROM (
-          SELECT unnest(from_json('{{ vars.data | tojson }}', '["json"]')) as value
-        )
-      ) TO 'gs://analytics-bucket/ingested/{{ execution_id }}.parquet' (FORMAT PARQUET);
-    next:
-      - step: end
-
-  - step: end
+  - step: duckdb_insert
+    tool:
+      - create_table:
+          kind: duckdb
+          db_path: /data/analytics.duckdb
+          query: "CREATE TABLE IF NOT EXISTS ingested (payload JSON, ingested_at TIMESTAMP)"
+      - insert_row:
+          kind: duckdb
+          db_path: /data/analytics.duckdb
+          query: "INSERT INTO ingested VALUES (?::JSON, current_timestamp)"
+          params: ["{{ start.data | tojson }}"]
 ```
 
-## Error Handling
+The DuckDB statements are two items of a tool list because a query with `params` is run
+as a single statement; only a query without `params` is split on `;`.
 
-Handle API and database errors gracefully:
+A step with no `next` ends its branch, and the execution completes when both branches
+are done. The `duckdb` step needs a worker built with DuckDB support; on a stub build it
+fails.
+
+## Error handling
+
+There is no step-level `retry:` block. Retries are policy rules on a tool-list item. A
+policy on a single tool is not applied, so wrap the call in a one-item list:
 
 ```yaml
 - step: fetch_data
-  tool: http
-  method: GET
-  endpoint: "{{ workload.api_url }}"
-  retry:
-    max_attempts: 3
-    initial_delay: 1.0
-    retryable_status_codes: [429, 500, 502, 503]
+  tool:
+    - fetch:
+        kind: http
+        method: GET
+        url: "{{ workload.api_url }}"
+        spec:
+          policy:
+            rules:
+              - when: "{{ output.status == 'error' and output.data.status_code in [429, 500, 502, 503] }}"
+                then: { do: retry, attempts: 3, backoff: exponential, delay: 1.0 }
+              - when: "{{ output.status == 'error' }}"
+                then: { do: fail }
+              - else:
+                  then: { do: continue }
   next:
-    - when: "{{ fetch_data.status == 'error' }}"
-      then:
-        - step: handle_fetch_error
-    - step: process_data
-
-- step: handle_fetch_error
-  tool: python
-  code: |
-    def main(error):
-        return {
-            'status': 'failed',
-            'error': error,
-            'action': 'manual_review_required'
-        }
-  args:
-    error: "{{ fetch_data.error }}"
-  next:
-    - step: end
+    arcs:
+      - step: process_data
 ```
 
-## Performance Tips
+A step whose command fails does not follow its arcs; the execution ends `FAILED`. To route
+to a handler instead, finish the list successfully (`do: break`) after you record the
+error with `set:`, then branch on that value in `next.arcs`.
 
-1. **Batch inserts**: Use `jsonb_array_elements` for bulk operations
-2. **Use COPY for large datasets**: DuckDB + GCS for high throughput
-3. **Parallel execution**: Split data and process concurrently
-4. **Connection pooling**: Enable for high-frequency inserts
-5. **Appropriate page sizes**: Balance API limits and memory
+## Performance tips
 
-## See Also
+1. **Insert in batches**: pass a JSON array as one parameter and expand it with
+   `jsonb_array_elements`.
+2. **Use the transfer tool** for plain copies; it writes in chunks (`chunk_size`).
+3. **Parallel loops**: `loop.spec.mode: parallel` dispatches every item at once.
+   `max_in_flight` does not throttle anything yet.
+4. **Page sizes**: balance the API's limits against the size of the context you carry.
 
-- [HTTP Tool Reference](/docs/reference/tools/http)
-- [PostgreSQL Tool Reference](/docs/reference/tools/postgres)
+## See also
+
+- [HTTP tool reference](/docs/reference/tools/http)
+- [PostgreSQL tool reference](/docs/reference/tools/postgres)
+- [Transfer tool reference](/docs/reference/tools/transfer)
 - [Pagination Patterns](/docs/examples/pagination/pagination-patterns)
-- [Data Transfer Playbooks](https://github.com/noetl/noetl/tree/master/tests/fixtures/playbooks/data_transfer)
