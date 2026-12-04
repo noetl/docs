@@ -38,31 +38,35 @@ Central coordination service:
 - Schedules and supervises workflow executions
 - Publishes task notifications to the EHDB feed (L1 command bus)
 - Receives execution events from workers
-- Manages retries and backoff policies
-- Reconstructs workflow state from the projected execution read-model, folded
-  from EHDB's authoritative event log
+- Does not retry failed steps: a failed command fails its step, and retry
+  happens only inside an ordered tool list (`spec.policy.rules`), see the
+  [DSL overview](/docs/reference/dsl/)
+- Reconstructs workflow state from the PostgreSQL event log and its
+  projections
 - Used by CLIs, UIs, and integrations
 
 ### Event Store and Projections
 
-NoETL's authoritative event log is
-[EHDB](https://github.com/noetl/ehdb) (the Event Horizon Database), an
-Arrow-native storage substrate purpose-built for the NoETL platform. EHDB's
-event-log engine has been `primary` — serving production writes and reads —
-since 2026-08-13, replacing PostgreSQL as the append-only source of truth for
-execution history:
+NoETL's system of record for execution history is the PostgreSQL event log,
+`noetl.event`: every event is written with `INSERT INTO noetl.event` (server
+`src/db/queries/event.rs`). [EHDB](https://github.com/noetl/ehdb) (the Event
+Horizon Database), NoETL's own Arrow-native append-only engine, carries every
+command and event in flight and holds a mirror of the log:
 
-- The **event log** is EHDB's source-of-truth engine: append-only,
-  single-writer-per-shard, with a total `global_sequence` order. This is the
-  engine every projection folds from.
-- The **projection** engine folds the event log into read models — executions,
-  event read-models, and analytical/vectorized retrieval views. Projection is
-  currently still served from PostgreSQL (`noetl.event` and its derived
-  tables) while the equivalent EHDB projection engine runs in shadow mode
-  alongside it, ahead of its own cutover.
-- Replay validation reads the event log and checks projected runtime state
-  without depending on worker memory — the same replay guarantee as before,
-  now backed by EHDB rather than PostgreSQL for the raw log.
+- The **event bus** (EHDB) carries every event. With
+  `NOETL_EVENT_INGEST_PUBLISH_ONLY=true` the server publishes instead of
+  inserting, and the `noetl_materializer` group is the only writer of
+  `noetl.event`.
+- The server's **embedded EHDB event-log tier** is a mirror written from the
+  event-write chokepoint (`src/handlers/ehdb_eventlog_mirror.rs`) and checked
+  by cross-store parity comparators. It is not the read authority.
+- **Projections** (execution state, read models) are served from PostgreSQL.
+  An orchestrator rebuild reads `postgres` unless
+  `NOETL_EHDB_PROJECTION_READ_SOURCE` selects `verify`, `tier` or `wal`
+  (`src/handlers/ehdb_projection_read.rs`); the EHDB projection engine runs in
+  shadow.
+- Making EHDB the authoritative state store is a design in progress
+  (ai-meta RFC #355). See [EHDB overview](/docs/ehdb/).
 - This is exposed read-only through the **noetl server API**, under
   `/api/ehdb/*`, and through the `noetl ehdb query` CLI — a secret-free,
   bounded, platform-only query surface. The server stays control-plane-only
@@ -76,15 +80,17 @@ retrieval and analytical views are projections, not separate engines. The
 standalone OLAP and ANN/vector engines were *removed* from scope, and nothing
 external replaces them. The catalog is a projection too.
 
-The event log and the L1 feed (the command bus, below) are cut over in
-production today. The projection, KV and object engines are mid-migration:
-shadow-mirrored, and not yet authoritative.
+The command bus and the event bus run on EHDB in production today. The
+event-log tier, projection, KV and object engines are mid-migration:
+shadow-mirrored and checked for parity, and not yet authoritative.
 
 **Single writer.** The event log's total order assumes at most one appender
-per shard. Today that is enforced by `replicas: 1` on the EHDB writer
-StatefulSet (`noetl-cmdbus-writer`). A Kubernetes-Lease election, with the
-Lease's `leaseTransitions` as the fencing epoch, and a write fence are built,
-but both are off by default and not yet authoritative. See
+per shard. The EHDB writer StatefulSet (`noetl-cmdbus-writer`) runs
+`replicas: 1`, and a Kubernetes-Lease election (`NOETL_EHDB_ELECTION`), with
+the Lease's transition count as the fencing epoch, feeds a write fence
+(`NOETL_EHDB_FENCING`). Both are off by default in code; production runs
+`NOETL_EHDB_ELECTION=true` and `NOETL_EHDB_FENCING=enforce` (read off the
+writer on 2026-11-16). See [Storage and durability](/docs/ehdb/storage) and
 [Deployment Modes](/docs/architecture/deployment_modes#distributed-the-clustered-control-loop).
 
 **On-disk compatibility.** EHDB's manifest (its catalog of immutable parts)
@@ -215,7 +221,12 @@ since 2026-07-27:
 - Workers claim and acknowledge messages through durable, per-shard delivery
 - Messages contain pointers to Control Plane API for task details, not the
   full payload
-- Durable subscriptions and exactly-once claim semantics ensure no task loss
+- Each command is claimed by exactly one worker: the bus redelivers an
+  unacked command after `NOETL_COMMAND_BUS_ACK_WAIT_SECS` (30 s), and the
+  server's claim (`POST /api/commands/{id}/claim`) is the real gate. A worker
+  that dies after claiming is **not** redelivered; the execution stays running
+  until an operator sweep fails it (see
+  [Storage and durability](/docs/ehdb/storage#delivery-on-the-command-bus))
 - Supports multiple worker pools and load balancing, and has measured
   materially faster dispatch latency than the NATS baseline it replaced
 
@@ -377,8 +388,9 @@ quantum-specific parts of that pipeline.
 5. **Workers** receive an EHDB feed message with task pointer
 6. **Workers** fetch task details from Control Plane API
 7. **Workers** execute steps and report events to Control Plane API
-8. **Control Plane** appends events to EHDB's authoritative event log (the
-   PostgreSQL-backed projection/read-model is folded from this log; see
+8. **Control Plane** writes events to the PostgreSQL event log
+   (`noetl.event`), directly or through the EHDB event bus and the
+   materializer, and mirrors them into the EHDB event-log tier (see
    [Event Store and Projections](#event-store-and-projections))
 9. **Control Plane** monitors events to determine next steps in workflow
 10. **Large results** are stored by reference; events carry ResultRef metadata
@@ -387,24 +399,21 @@ quantum-specific parts of that pipeline.
 
 ## Database Schema
 
-PostgreSQL still holds NoETL's control-plane metadata, and — during the
-ongoing EHDB migration — the projection/read-model view over execution
-history:
+PostgreSQL holds NoETL's control-plane metadata and the system of record for
+execution history:
 
 | Table | Purpose |
 |-------|---------|
 | `catalog` | Playbook definitions (path, version, content) |
-| `event` | Execution read-model (status, results, errors), folded from EHDB's authoritative event log |
+| `event` | The execution event log (status, results, errors); the system of record, mirrored into EHDB |
 | `credential` | Encrypted credentials |
 | `keychain` | Runtime token cache with TTL |
 | `transient` | Execution-scoped variables |
 | `runtime` | Worker pool and server registration |
 | `schedule` | Cron/interval scheduled playbooks |
 
-The raw, source-of-truth event log itself is EHDB, not this `event` table —
-see [Event Store and Projections](#event-store-and-projections). This table
-remains the live projection/read-model source while EHDB's own projection
-engine runs in shadow mode ahead of its cutover.
+EHDB holds a mirror of this table and runs its own projection engine in
+shadow; see [Event Store and Projections](#event-store-and-projections).
 
 **Control loop**: Control Plane analyzes the projected execution state to
 reconstruct workflow progress and determine next steps, then publishes tasks
@@ -427,9 +436,9 @@ NATS JetStream previously served this role and has been removed
 
 ### Event-Driven State
 
-All execution state is persisted as events in EHDB's authoritative event log:
-- Server reconstructs workflow state from the projected execution read-model
-  (currently PostgreSQL, folded from the EHDB event log)
+All execution state is persisted as events in the PostgreSQL event log
+(`noetl.event`), mirrored into EHDB:
+- Server reconstructs workflow state from that log and its projections
 - Determines which steps completed, which are pending
 - Publishes next tasks to the EHDB feed based on workflow graph
 - Enables replay, debugging, and distributed execution
@@ -442,9 +451,9 @@ All execution state is persisted as events in EHDB's authoritative event log:
 - **Server**: One server (a `replicas: 1` StatefulSet) coordinates all
   executions. A second replica would mint duplicate snowflake ids, and the
   server has no leader election.
-- **Database**: PostgreSQL handles concurrent access to control-plane metadata
-  and the current projection/read-model view; EHDB's event-log engine handles
-  the authoritative event log, single-writer-per-shard with a total order
+- **Database**: PostgreSQL holds control-plane metadata and the event log;
+  EHDB carries the command and event buses, single-writer-per-shard with a
+  total order
 
 ### Resource Pools
 

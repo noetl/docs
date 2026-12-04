@@ -58,6 +58,15 @@ const sidebars: SidebarsConfig = {
     },
     {
       type: 'category',
+      label: 'EHDB',
+      link: {
+        type: 'doc',
+        id: 'ehdb/index',
+      },
+      items: ['ehdb/storage'],
+    },
+    {
+      type: 'category',
       label: 'A2A Agent Mesh',
       link: {
         type: 'doc',

@@ -182,22 +182,25 @@ catalog runs on the `noetl-subscription-runtime` Deployment
 of the daemon.
 
 **Single writer, leader election and fencing.** EHDB's ordering guarantee
-assumes at most one appender per shard. Today that is guaranteed by
-**`replicas: 1`** on the writer and server StatefulSets, not by an election.
-The election and fencing machinery exists but is **not authoritative yet**:
+assumes at most one appender per shard. The writer and server StatefulSets run
+**`replicas: 1`**, and on the EHDB writer an election and a fence back that up.
+Both are off by default in code; production has them on (read off the writer
+on 2026-11-16: `NOETL_EHDB_ELECTION=true`, `NOETL_EHDB_FENCING=enforce`,
+`ehdb_engine_fence_active` = 2 on both buses):
 
 - The election is one Kubernetes `coordination.k8s.io/v1` Lease per shard.
   Its fencing epoch is the Lease's `leaseTransitions` counter. The state
   machine is in `ehdb-reference`, and the Kubernetes adapter is in the worker.
   It is **off by default** (`NOETL_EHDB_ELECTION`).
-- The fence wraps every durable engine write. Its modes are `Off` (the
-  default), `Shadow` and `Enforce`. `Enforce` is owner-gated.
+- The fence wraps every durable engine write. Its modes are `off` (the
+  default), `shadow` and `enforce` (`NOETL_EHDB_FENCING`), and it is inert
+  without a running election. Failover takes about lease + renew + 1 = 21 s.
 - The server has no leader election of its own.
 
 See ehdb's
 [writer-election-and-fencing spec](https://github.com/noetl/ehdb/blob/main/docs/spec/writer-election-and-fencing.md).
-Until enforcement is switched on, treat "fenced single writer" as the design
-and `replicas: 1` as the mechanism.
+Defaults and the production record are in
+[EHDB: storage and durability](/docs/ehdb/storage#writer-election-and-fencing).
 
 For the storage side of this mode (EHDB's engines, the feed, projections and
 ehgraph), see [Architecture](/docs/getting-started/architecture).
