@@ -12,11 +12,12 @@ NoETL uses two separate PostgreSQL databases with distinct purposes:
 
 **Purpose**: Stores all NoETL platform metadata and operational data.
 
-- **Database Name**: `noetl` (configurable via `NOETL_POSTGRES_DB`)
+- **Database Name**: `noetl` (`NOETL_POSTGRES_DB` in the ops Postgres init script, `ci/manifests/postgres/config-files.yaml`)
 - **Schema**: `noetl` (configurable via `NOETL_SCHEMA`)
-- **Owner**: `noetl` user (configurable via `NOETL_USER`)
+- **Owner**: `noetl` user (`NOETL_USER` in the same init script)
+- **Server connection**: the Rust server reads `POSTGRES_HOST`, `POSTGRES_PORT`, `POSTGRES_USER`, `POSTGRES_PASSWORD` and `POSTGRES_DATABASE`; see [Configuration](./configuration.md#database)
 - **Access**: Isolated - only accessible by the `noetl` user
-- **Location**: `noetl/database/ddl/postgres/schema_ddl.sql`
+- **Location**: `db/ddl/postgres/schema_ddl.sql` in [noetl/server](https://github.com/noetl/server)
 
 **Contains**:
 - Playbook catalog and versions

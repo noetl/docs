@@ -5,6 +5,16 @@ description: Configure and operate the async /api/events/batch acceptance path w
 
 # Async Batch Acceptance (`/api/events/batch`)
 
+:::caution[Python-era contract]
+The 202 + `request_id` acceptance path, the `/api/events/batch/{request_id}/status` and
+`/stream` routes, the `NOETL_BATCH_*` variables and the `noetl_batch_*` metrics belonged to the
+retired Python server. On the Rust server (v3.165.5), `POST /api/events/batch` is handled
+synchronously (`handlers::events_arrow::batch_dispatch`, which sends JSON bodies to
+`handlers::events::handle_batch_events`). It returns `{status, event_ids, commands_generated}`
+(`BatchEventResponse` in `src/handlers/events.rs`). There are no status or stream routes for a
+batch.
+:::
+
 NoETL supports an async acceptance contract for worker batch event submission:
 
 1. Persist incoming worker events and a `batch.accepted` marker.

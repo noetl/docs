@@ -1,5 +1,21 @@
 # NoETL Metrics Implementation Guide
 
+:::caution[Python-era page]
+This page describes the retired Python server and worker (noetl/noetl `25bef859`, 2026-08-30).
+The Rust server has no `/api/metrics*` routes and no `noetl.metric` table. Today:
+
+- The server serves Prometheus text at `GET /metrics` unless `NOETL_DISABLE_METRICS=true`
+  (`src/main.rs`, `src/handlers/health.rs`). Metric names are registered in `src/metrics.rs`,
+  for example `noetl_events_ingested_total`, `noetl_orchestrate_drive_total` and
+  `noetl_db_pool_connections`.
+- The worker serves `/healthz` and `/metrics` on `WORKER_METRICS_BIND` (default `:9090`, or
+  `0.0.0.0:$PORT` on Cloud Run; `src/config.rs`).
+- Workers do not push metrics to the server. `NOETL_WORKER_METRICS_INTERVAL` and
+  `NOETL_SERVER_METRICS_INTERVAL` are not read.
+
+See [Configuration](../operations/configuration.md) for current variables.
+:::
+
 ## Overview
 
 NoETL now includes comprehensive metrics collection and reporting functionality for both workers and servers. This implementation provides a centralized metrics system that integrates with the existing observability stack.

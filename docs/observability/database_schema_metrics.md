@@ -1,5 +1,13 @@
 # NoETL Metrics Table Schema
 
+:::caution[Python-era page]
+The `noetl.metric` table and the `/api/metrics`, `/api/metrics/cleanup` and
+`/api/metrics/partitions/create` routes belonged to the retired Python server. Neither the
+Rust server (v3.165.5) nor the ops schema defines them. Metrics are now scraped from
+`GET /metrics` on the server and `/metrics` on the worker; see
+[Metrics implementation](./metrics_implementation.md).
+:::
+
 ## Overview
 
 The `noetl.metric` table has been added to the NoETL PostgreSQL schema to centralize metrics collection from both workers and servers. The live implementation uses a partitioned parent table (daily partitions by created_at) with a 1‑day default TTL and a fast cleanup routine that drops expired partitions. This provides a unified storage location for all NoETL component metrics with efficient retention management before potential migration to dedicated time-series storage.

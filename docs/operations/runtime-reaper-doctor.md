@@ -7,6 +7,25 @@ sidebar_position: 16
 
 # Runtime Reaper and Doctor
 
+:::caution[The command reaper described here is not in the Rust server]
+The Rust server (v3.165.5) has no command reaper and does not read the `NOETL_COMMAND_REAPER_*`
+variables. Commands are notified over the EHDB command bus, not NATS. What exists instead:
+
+- The orchestrate reconciler (`handlers::events::spawn_orchestrator_reconciler`) re-drives
+  outstanding executions.
+- The **orphaned-command sweep** (`src/handlers/orphan_sweep.rs`) is off by default
+  (`NOETL_ORPHAN_SWEEP_ENABLED`). When on, it finds RUNNING executions whose outstanding
+  `command.claimed` belongs to a worker with no heartbeat within `NOETL_ORPHAN_WORKER_TTL_SECS`
+  (default 90), older than `NOETL_ORPHAN_SWEEP_GRACE_SECS` (default 180). It **fails** each one
+  with an append-only `playbook.failed` event; it does not republish the command. Further knobs:
+  `NOETL_ORPHAN_SWEEP_INTERVAL_SECS` (60), `NOETL_ORPHAN_SWEEP_MAX_PER_TICK` (20),
+  `NOETL_ORPHAN_SWEEP_SCAN_LIMIT` (500) and `NOETL_ORPHAN_SWEEP_LOOKBACK_SECS` (48h).
+- A non-convergence sweep (`NOETL_NONCONVERGENCE_SWEEP_ENABLED`, `src/handlers/nonconvergence_sweep.rs`).
+
+The doctor sections refer to `noetl/doctor`, which was last pushed on 2026-10-02 and has not
+been re-checked against these sweeps.
+:::
+
 NoETL uses two related pieces for self-healing stuck distributed
 executions:
 

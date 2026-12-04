@@ -170,7 +170,7 @@ Single check:
 
 ```bash
 id="<execution_id>"
-noetl execute status "$id" --json | jq '{
+noetl status "$id" --json | jq '{
   completed,
   failed,
   current_step,
@@ -184,12 +184,21 @@ noetl execute status "$id" --json | jq '{
 Live watch:
 
 ```bash
-watch -n 10 "noetl execute status $id --json | jq '{completed,failed,current_step,duration_human,duration_seconds,batch_number:.variables.batch.batch_number,batch_count:.variables.build_batch_plan.batch_count}'"
+watch -n 10 "noetl status $id --json | jq '{completed,failed,current_step,duration_human,duration_seconds,batch_number:.variables.batch.batch_number,batch_count:.variables.build_batch_plan.batch_count}'"
 ```
 
 ## 9) Validate DB results in `demo_noetl`
 
-Use gateway PostgreSQL API with explicit credential and database:
+Use the gateway PostgreSQL API:
+
+:::caution
+On server v3.165.5, `POST /api/postgres/execute` accepts `credential`, `database` and
+`connection_string` but does not use them. The query runs on the server's own pool, with an
+optional `schema` that sets `search_path` (`PostgresExecuteRequest` in
+`src/handlers/database.rs`). Deployments can also turn the route off with
+`NOETL_DATABASE_ROUTES_AUTH`. If `stress_test_results` lives in another database such as
+`demo_noetl`, query that database directly with `psql`.
+:::
 
 ```bash
 curl -sS "https://gateway.mestumre.dev/noetl/postgres/execute" \
@@ -228,7 +237,7 @@ LIMIT 5;
 Notes:
 
 - Use `json_object_keys((... )::json)` if `jsonb_object_length(jsonb)` is unavailable.
-- `noetl query` may use a different default DB; for this test use `/noetl/postgres/execute` with explicit `database`.
+- `noetl query` and `/noetl/postgres/execute` both run against the server's own database; neither switches to another database (see the caution in step 9).
 
 ## 11) Known failure patterns and fixes
 
