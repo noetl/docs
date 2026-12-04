@@ -269,6 +269,13 @@ This contract must make the following clear:
 
 To access full payload content from a reference, a step must call a resolver-capable tool.
 
+:::note[Not implemented as written]
+There is no `resolve` tool kind on server v3.165.5. The server refuses it as
+`unknown tool kind 'resolve'`, and tools v4.7.3 registers no such tool. The
+`result_fetch` tool exists in tools, but the server does not accept it as a step kind
+(`ToolKind`, `orchestrate-core/src/playbook.rs`).
+:::
+
 Example:
 
 ```yaml

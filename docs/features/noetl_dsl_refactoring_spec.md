@@ -359,6 +359,11 @@ In parallel loops:
 
 ## 7. Reference-Only Result Model
 
+:::note[Not implemented as written]
+The `resolve` tool kind used below does not exist on server v3.165.5. The server
+refuses it as `unknown tool kind 'resolve'`, and tools v4.7.3 registers no such tool.
+:::
+
 ### 7.1 Rule
 
 Large payloads are not carried inline in step events. They are externalized and represented by `output.ref`.

@@ -253,34 +253,36 @@ The agents do not need to know about each other. The parent playbook handles seq
 | Agent metadata in playbooks | Yes | Implemented via `metadata.agent` and `metadata.capabilities` extraction on catalog registration |
 | Discovery by capability | Yes | Implemented via `/catalog/list` filters and `/catalog/agents/list` endpoint |
 | Catalog resource kinds | Yes | `noetl.resource` defines `playbook`, `agent`, `mcp`, `memory`, and `credential`; `playbook` and `agent` are executable |
-| ADK/LangChain bridge tool | Yes (initial) | Implemented as `tool.kind: agent` with `framework: adk|langchain|custom`, entrypoint loading, and runtime invocation |
-| MCP bridge tool | Yes (initial) | Implemented as `tool.kind: mcp` so agent playbooks can call MCP servers while retaining execution/event traceability |
+| Agent tool | Yes (gated) | `tool.kind: agent` with `framework: claude`, `claude-code` or `remote` (tools v4.7.x `src/tools/agent.rs`); server gate `NOETL_TOOL_KIND_AGENT=true`. The Python-era `adk`/`langchain`/`custom`/`noetl` frameworks with `entrypoint` loading are not in the Rust tool |
+| MCP bridge tool | Yes (gated) | Implemented as `tool.kind: mcp` (server gate `NOETL_TOOL_KIND_MCP=true`) so agent playbooks can call MCP servers while retaining execution/event traceability |
 | Agent memory read/write | No | Steps that read/write to ai-meta `memory/` or NATS KV store |
 | Inter-agent messaging | Partially (NATS exists) | Standardize a message schema for agent-to-agent results |
 | Agent status in dashboard | Partially (`noetl status`) | Extend to show agent-specific metadata and capabilities |
 
 ### The Critical New Piece: `tool.kind: agent`
 
-NoETL now has a first-class agent runtime bridge. Instead of writing raw Python to call SDKs directly, an agent step can be declared like:
+NoETL has a first-class agent tool. Instead of writing raw Python to call SDKs directly, an agent step can be declared like this (tools v4.7.x; the step must sit in a playbook whose first step is `start`):
 
 ```yaml
 - step: analyze
   tool:
     kind: agent
-    framework: langchain
-    entrypoint: "agents.reviewer:build_chain"
-    entrypoint_mode: factory
-    payload:
-      goal: "Review this diff: {{ fetch_pr.output.diff }}"
+    framework: claude            # claude | claude-code | remote
+    model: "{{ workload.model }}"
+    system: "You review pull requests."
+    prompt: "Review this diff: {{ fetch_pr.data.diff }}"
+    max_turns: 4
 ```
 
-For ADK-style runners, pass keyword payload fields such as `user_id`, `session_id`, and `new_message`; the runtime bridge maps payload keys to the callable signature and materializes async generator event streams into step output.
+`framework: claude` runs a tool-use loop on the Anthropic Messages API and can be given `tools`, `mcp_servers` and `agents`. `framework: remote` makes one call to an external agent (`remote:`, over the NoETL agent protocol or A2A) with `input:`. The Python-era ADK/LangChain bridge (`entrypoint`, `entrypoint_mode`, `payload` mapped onto a callable) is not part of the Rust tool.
 
 ### MCP Servers as Agent Tools
 
 MCP servers should be reached through playbook execution rather than direct GUI calls. In this pattern, the playbook is the agent and `kind: mcp` is one of its tools:
 
 ```yaml
+apiVersion: noetl.io/v2
+kind: Playbook
 metadata:
   name: kubernetes_runtime_agent
   path: automation/agents/kubernetes/runtime
@@ -290,15 +292,21 @@ metadata:
     - mcp:kubernetes
 
 workflow:
-  - step: call_mcp
+  - step: start
     tool:
       kind: mcp
       server: kubernetes
       endpoint: "{{ workload.endpoint }}"
       method: "{{ workload.method }}"
       tool: "{{ workload.tool }}"
-      arguments: "{{ workload.arguments }}"
+      arguments: "{{ workload.arguments | tojson }}"
 ```
+
+`kind: mcp` is gated: the server refuses it at registration unless `NOETL_TOOL_KIND_MCP=true`
+(`tool_kind_offenders`, `src/services/catalog.rs`). The server runs a workflow only if its
+first step is named `start` (`parse_playbook`, `src/playbook/parser.rs`). The ops playbook
+`automation/agents/kubernetes/runtime.yaml` still names its first step `call_mcp`; see the
+note in [MCP catalog architecture](/docs/architecture/mcp_catalog_architecture).
 
 The GUI terminal can translate `k8s pods noetl` into a normal `/execute` request for this playbook with `resource_kind: "agent"`. The Kubernetes MCP server is then called by the worker, and every activity is tracked as NoETL execution state: `noetl.event` is the event log, `noetl.command` is the worker command projection, and `noetl.execution` is the execution-state projection.
 

@@ -27,37 +27,33 @@ kind: Playbook
 metadata:
   name: hello_world
   path: examples/hello_world
-
 workload:
   message: "Hello World"
-
 workflow:
   - step: start
-    next:
-      - step: greet
-
-  - step: greet
     tool:
       kind: python
-      libs: {}
       args:
         message: "{{ workload.message }}"
       code: |
-        # Pure Python code - no imports, no def main()
-        result = {"status": "success", "data": {"greeting": f"HELLO: {message}"}}
+        # each key in args is a global; set `result` to return a value
+        result = {"greeting": f"HELLO: {message}"}
     next:
-      - step: end
+      arcs:
+        - step: end
 
   - step: end
+    tool:
+      kind: noop
 ```
 
 **Run it:**
 ```bash
-# Local execution
-noetl run tests/fixtures/playbooks/hello_world/hello_world.yaml -v
+# Local execution is not available for this one: the local runtime does not run
+# the python tool (see /docs/cli/local_execution)
 
 # Distributed execution (requires registration)
-noetl register playbook tests/fixtures/playbooks/hello_world/hello_world.yaml
+noetl register playbook --file tests/fixtures/playbooks/hello_world/hello_world.yaml
 noetl run tests/fixtures/playbooks/hello_world -r distributed
 ```
 
@@ -108,7 +104,7 @@ The following directories contain complete, tested playbooks:
 noetl run tests/fixtures/playbooks/my_playbook.yaml --set key=value -v
 
 # Distributed execution (catalog path - requires registration first)
-noetl register playbook tests/fixtures/playbooks/my_playbook.yaml
+noetl register playbook --file tests/fixtures/playbooks/my_playbook.yaml
 noetl run catalog/path/to/playbook -r distributed --set key=value
 ```
 

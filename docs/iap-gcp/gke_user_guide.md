@@ -213,19 +213,20 @@ LIMIT 20;
 noetl register playbook --file path/to/your_playbook.yaml
 
 # List registered playbooks
-noetl list playbooks
+noetl catalog list Playbook
 
-# Run a playbook
-noetl run your_playbook_name --set key=value
+# Run a registered playbook by its catalog path
+noetl run my_category/my_playbook -r distributed --set key=value
 ```
 
 ### Option B: Using API Directly
 
 ```bash
 # With port-forward running (kubectl port-forward -n noetl svc/noetl 8082:8082)
-curl -X POST http://localhost:8082/api/playbooks \
+# body: {"content": "<the playbook YAML as a string>", "resource_type": "Playbook"}
+curl -X POST http://localhost:8082/api/catalog/register \
   -H "Content-Type: application/json" \
-  -d @your_playbook.json
+  -d @register_request.json
 ```
 
 ### Playbook File Structure
@@ -238,26 +239,24 @@ metadata:
   path: my_category/my_playbook
   description: "Description of what this playbook does"
 
-executor:
-  profile: local  # or 'distributed' for worker execution
-  version: noetl-runtime/1
-
 workload:
   # Your variables here
   param1: value1
 
 workflow:
-  - step: start
+  - step: start               # the first step must be named start
     desc: First step
     tool:
       kind: shell
-      cmds:
-        - echo "Hello {{ workload.param1 }}"
+      command: echo "Hello {{ workload.param1 }}"
     next:
-      - step: end
+      arcs:
+        - step: end
 
   - step: end
     desc: Workflow complete
+    tool:
+      kind: noop              # every step needs a tool
 ```
 
 ## 7. Upload Credentials

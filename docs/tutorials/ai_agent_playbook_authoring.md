@@ -128,14 +128,24 @@ metadata:                   # required
   name: my_playbook         #   required
   path: examples/my_playbook
 workflow:                   # required
-  - step: start
+  - step: start             #   the server requires a first step named start
+    tool:                   #   and a tool on every step
+      kind: noop
 ```
 
 Required: `apiVersion`, `kind`, `metadata`, `workflow`.
 Also accepted: `executor`, `keychain`, `workbook`, `workload`.
 
-A `Step` requires only `step` (its name). Other keys: `tool`, `next`, `when`,
+A `Step` requires only `step` (its name) in the schema. Other keys: `tool`, `next`, `when`,
 `case`, `loop`, `set`, `vars`, `input`, `spec`, `desc`.
+
+The server (v3.165.5) is stricter than the schema when it starts an execution: the workflow
+must have a step named `start`, every step needs a `tool` (`missing field 'tool'`), and a
+step with `case:` is refused (`parse_playbook`, `src/playbook/parser.rs`, called from
+`src/handlers/execute.rs`). Registration does not run that parser (unless
+`NOETL_CATALOG_PARSE_ON_REGISTER=shadow`, which only counts), so such a playbook registers
+and then fails on `/api/execute`. `POST /api/dsl/validate` runs the same checks up front. The schema is emitted by the CLI, whose local runtime still
+accepts `case:` and steps without a tool.
 
 ### What the schema will NOT catch
 
@@ -177,8 +187,10 @@ Declared features for `executor.requires.features`: `case_v1`, `case_v2` (Rhai
 conditions), `loop_v1`, `vars_v1`, `jinja2`. Anything outside these two lists is
 a **hard error** that aborts the run, not a warning.
 
-Local execution dispatches through the same registry as the distributed worker,
-so it is not limited to list 3 — that list only gates `executor.requires`.
+Local execution does **not** dispatch through that registry. CLI v6.4.5 has its own
+`Tool` enum and runs only `shell`, `http`, `playbook`, `duckdb`, `auth`, `sink`, `rhai`,
+`provider`, `agent`, `mcp` and `noop`. A playbook with any other kind is refused before
+it starts (`reject_unsupported_kinds`, `src/playbook_runner.rs`).
 
 ---
 
@@ -256,37 +268,32 @@ workload:
   city: "Berlin"
 
 workflow:
-  - step: start
-    next:
-      - step: fetch_weather
-
-  - step: fetch_weather
+  - step: start              # fetch the weather
     tool:
       kind: http
       method: GET
-      endpoint: "https://api.open-meteo.com/v1/forecast"
+      url: "https://api.open-meteo.com/v1/forecast"
       params:
         latitude: 52.52
         longitude: 13.41
         current_weather: true
     next:
-      - step: summarize
+      arcs:
+        - step: summarize
 
   - step: summarize
     tool:
       kind: python
       input:                 # checklist 2 — bind everything the code reads
         city: "{{ workload.city }}"
-        weather: "{{ fetch_weather.data.current_weather }}"
+        weather: "{{ start.data.current_weather }}"
       code: |
         city = input_data["city"]
         weather = input_data["weather"]
-        result = {
-            "status": "success",
-            "data": {"summary": f"{city}: {weather.get('temperature')}C"},
-        }
+        result = {"summary": f"{city}: {weather.get('temperature')}C"}
     next:
-      - step: end
+      arcs:
+        - step: end
 
   - step: end                # checklist 4 — terminal noop
     tool:
@@ -294,18 +301,17 @@ workflow:
 ```
 
 Note `input:` on the Python step. Inside a `code:` block the runtime exposes
-exactly two names — `args` and `input_data` — because the body is wrapped as
-`def __noetl_step__(args, input_data, **kw)`. `workload` is not one of them.
+`args`, `input_data` and each `input` key as its own global (`city` here); see
+`noetl-tools/src/tools/python.rs`. `workload` is not one of them. The `http` tool
+reads `url` (not `endpoint`), and its result body is `<step>.data`.
 
 ### Validate, then run
 
-```bash
-noetl run ./weather_summary.yaml -r local --dry-run   # validate + show the plan
-noetl run ./weather_summary.yaml -r local -v          # run it
-noetl run ./weather_summary.yaml -r local --set city=Lisbon
-```
-
-For distributed:
+This playbook uses the `python` tool, which the local runtime in CLI v6.4.5 does not
+run. Local runs only `shell`, `http`, `playbook`, `duckdb`, `auth`, `sink`, `rhai`,
+`provider`, `agent`, `mcp` and `noop`, and refuses the whole playbook before the first
+step if any other kind appears (`reject_unsupported_kinds` in `src/playbook_runner.rs`).
+Run it on a server:
 
 ```bash
 noetl catalog register ./weather_summary.yaml
@@ -348,9 +354,10 @@ two are not the same thing. Flagged for maintainer confirmation.
 
 **Symptom:** `NameError: name 'workload' is not defined`.
 
-The body of a `code:` block is wrapped into
-`def __noetl_step__(args, input_data, **kw)` and called as
-`result = __noetl_step__(args, input_data)`. Only `args` and `input_data` exist.
+The body of a `code:` block runs with `args`, `input_data` and each `input` key as
+globals (a body with a top-level `return` is wrapped into
+`def __noetl_step__(args, input_data, **kw)`). Template namespaces such as `workload`
+are not globals.
 Anything the code needs must be bound through `tool.input:` — which is the
 standard DSL key (`args:` is the legacy alias).
 
@@ -412,7 +419,7 @@ finish.
 
 `when:` on an arc is evaluated per arc. Compound boolean expressions are a
 frequent source of arcs that silently never match — split them into separate
-arcs, or use a `case:` block.
+arcs. (A `case:` block runs only on the local runtime; the server refuses it.)
 
 ---
 
@@ -430,8 +437,9 @@ time of writing, except where explicitly marked.
 | Required top-level keys and `Step` keys | VERIFIED (from the schema) |
 | The three tool-kind lists | VERIFIED |
 | Schema does not constrain tool kinds or the router | VERIFIED (schema's own descriptions) |
-| Trap 2 (`args` / `input_data` only) | VERIFIED |
+| Trap 2 (`workload` not a global; `args`, `input_data` and each input key are) | VERIFIED against tools v4.7.3 `python.rs` |
 | Trap 3 (`step.skipped` for unmatched arcs) | VERIFIED |
+| Local runtime tool kinds (CLI v6.4.5) | VERIFIED, `playbook_runner.rs` |
 | Trap 1 (`metadata.version` → `commands_generated: 0`) | **OBSERVED, mechanism not traced** |
 
 ## See also

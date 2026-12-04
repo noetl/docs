@@ -23,6 +23,13 @@ to adopt a proven, standards-based mental model for:
 This is a multi-phase effort. This document is the anchor for the
 mapping and the staging plan.
 
+:::note[Proposal, not implemented]
+None of the step kinds `source`, `table`, `mv` or `sink` exist on server v3.165.5. A step
+has no `kind:`, `upstream:`, `storage:` or `delivery:` key, and it needs a `tool`
+(`Step`, `orchestrate-core/src/playbook.rs`). The YAML on this page is the proposed
+phase-2 syntax. The server refuses it today.
+:::
+
 ## Why RisingWave
 
 RisingWave solves the same fundamental problem NoETL is growing into:

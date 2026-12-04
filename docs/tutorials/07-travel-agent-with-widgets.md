@@ -7,6 +7,17 @@ description: 'Flagship demo — a natural-language travel agent built from playb
 
 # Tutorial 7 — Travel agent with widgets
 
+:::caution[`framework: noetl` agent steps do not run on the Rust worker]
+This page uses `kind: agent` with `framework: noetl` and `entrypoint:`, which calls another
+playbook as an agent. That form belonged to the retired Python worker. In tools v4.7.x the
+`agent` tool accepts only `framework: claude`, `claude-code` or `remote` (`AgentFramework`,
+`src/tools/agent.rs`), and worker v6.19.2 has no handler for `noetl`, so such a step fails.
+`kind: agent` is also gated behind `NOETL_TOOL_KIND_AGENT=true` on the server. The same
+playbook-to-playbook hop runs today as `kind: playbook` with `path:` and `args:`. Whether
+to port `framework: noetl` or rewrite these agents is an **open owner decision**, so the
+examples are left as written.
+:::
+
 This tutorial walks through a flagship demo: a natural-language travel
 agent built entirely from NoETL playbooks. It takes a free-text query
 ("flights from SFO to JFK on July 15"), classifies intent through
@@ -92,7 +103,9 @@ endpoint or to a help renderer.
 
 ## Step 2 — Read the agent
 
-Open `repos/ops/automation/agents/travel/runtime.yaml`. The shape:
+Open `repos/ops/automation/agents/travel/runtime.yaml`. The shape (an excerpt: the file
+also has `apiVersion`, `kind`, `metadata.name`/`path` and a `start` step that creates the
+event table and branches on `workload.ai_provider`):
 
 ```yaml
 metadata:
@@ -113,13 +126,16 @@ workload:
 
 keychain:
   - name: openai_token
+    provider: gcp
     auth: "{{ gcp_auth }}"
     map: { api_key: "{{ openai_secret_path }}" }
   - name: anthropic_token
+    provider: gcp
     auth: "{{ gcp_auth }}"
     map: { api_key: "{{ anthropic_secret_path }}" }
   # Amadeus OAuth — same for every run regardless of AI provider.
   - name: amadeus_credentials
+    provider: gcp
     auth: "{{ gcp_auth }}"
     map:
       client_id: "{{ amadeus_key_path }}"
@@ -127,7 +143,7 @@ keychain:
   - name: amadeus_token
     kind: oauth2
     auto_renew: true
-    endpoint: "https://test.api.amadeus.com/v1/security/oauth2/token"
+    endpoint: "https://test.api.amadeus.com/v1/security/oauth2/token"   # not read by server v3.165.5; no step uses amadeus_token
     method: POST
     data:
       grant_type: client_credentials

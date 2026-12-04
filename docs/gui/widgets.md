@@ -49,17 +49,18 @@ A step opts in by attaching the widget object to its result's
 
 ```yaml
 - step: extract_envelope
-  tool: python
-  code: |
-    result = {
-      "smoke_status": "ok",
-      "render": {
-        "type": "app:markdown",
-        "args": {
-          "text": "## Diagnosis\n**Category:** infra\n**Confidence:** 0.86\n",
+  tool:
+    kind: python
+    code: |
+      result = {
+        "smoke_status": "ok",
+        "render": {
+          "type": "app:markdown",
+          "args": {
+            "text": "## Diagnosis\n**Category:** infra\n**Confidence:** 0.86\n",
+          },
         },
-      },
-    }
+      }
 ```
 
 When a user runs `report <execution_id>` in the GUI prompt, the
