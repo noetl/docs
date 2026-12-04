@@ -315,7 +315,7 @@ if (idToken) {
 
 ```bash
 # 1. Register the playbooks
-noetl register playbook tests/fixtures/playbooks/api_integration/auth0/provision_auth_schema.yaml
+noetl register playbook --file tests/fixtures/playbooks/api_integration/auth0/provision_auth_schema.yaml
 
 # 2. Execute locally to provision schema
 noetl run tests/fixtures/playbooks/api_integration/auth0/provision_auth_schema.yaml -v
