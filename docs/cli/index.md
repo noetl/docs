@@ -10,6 +10,8 @@ The `noetl` CLI is a Rust-based command-line tool maintained in
 `https://github.com/noetl/cli`. It provides a unified interface for executing
 playbooks either locally or via distributed server-worker architecture.
 
+Benchmark and performance results for each release are in the [CLI benchmarks](https://github.com/noetl/benchmarks/tree/main/components/cli).
+
 ## Unified Execution Model
 
 NoETL uses a single `noetl run` command that can execute playbooks in two modes:

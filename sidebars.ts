@@ -11,6 +11,7 @@ import type {SidebarsConfig} from '@docusaurus/plugin-content-docs';
  * - Features (pagination, retry, caching, variables)
  * - Examples (authentication, data transfer, integrations)
  * - Operations (deployment, monitoring, troubleshooting)
+ * - Benchmarks (per-component, per-release performance results)
  * - Gateway (auth integration, async callbacks, deployment)
  */
 const sidebars: SidebarsConfig = {
@@ -215,6 +216,11 @@ const sidebars: SidebarsConfig = {
           dirName: 'operations',
         },
       ],
+    },
+    {
+      type: 'doc',
+      id: 'benchmarks',
+      label: 'Benchmarks',
     },
     {
       type: 'category',
