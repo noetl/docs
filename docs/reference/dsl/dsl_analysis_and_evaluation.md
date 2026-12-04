@@ -6,6 +6,20 @@ description: Comprehensive analysis of NoETL DSL under current DSL semantics (po
 
 # NoETL DSL Analysis and Evaluation — current DSL
 
+:::caution[Not the current runtime]
+This page was written as a design document, partly for the retired Python runtime, and
+describes constructs that the current server (noetl/server v3.165.5), worker (v6.19.2) and
+tools (v4.7.3) do not implement. What differs:
+
+- Policy rules see `output` (`status`, `data`, `error`) and `_attempt`, not `outcome`; there is no `_prev` (`task_sequence.rs`).
+- There is no `step.done` / `step.failed` event to route on. `event.name` is set only for a loop step's arcs, to `loop.done`; other arcs route on `output` (`orchestrate-core/src/orchestrator.rs`). A failed step does not follow its `next` arcs.
+
+For what runs today, use the [DSL overview](/docs/reference/dsl/), the
+[Generated DSL reference](/docs/reference/dsl/generated/) and
+[The NoETL Book](https://book.noetl.dev) Chapters 4 to 7.
+:::
+
+
 This document updates the prior DSL analysis to match **current DSL** semantics:
 
 - **No `case` blocks** (deprecated in current DSL).

@@ -1,5 +1,20 @@
 # NoETL Architecture 
 
+:::caution[Not the current runtime]
+This page was written as a design document, partly for the retired Python runtime, and
+describes constructs that the current server (noetl/server v3.165.5), worker (v6.19.2) and
+tools (v4.7.3) do not implement. What differs:
+
+- `step.when`, `spec.next_mode` and root `vars` are in the grammar (root `vars` is parsed but unused); the claim that they were removed is wrong.
+- `case:` blocks are refused by the server.
+- `step.spec.policy.admit` is not implemented; use `step.when`.
+
+For what runs today, use the [DSL overview](/docs/reference/dsl/), the
+[Generated DSL reference](/docs/reference/dsl/generated/) and
+[The NoETL Book](https://book.noetl.dev) Chapters 4 to 7.
+:::
+
+
 NoETL is an event-sourced orchestration system with a strict control-plane / data-plane split:
 
 - **Server (control plane)**: validates playbooks, resolves inputs, admits steps, routes tokens via Petri-net arcs, persists the event log, and schedules work.
