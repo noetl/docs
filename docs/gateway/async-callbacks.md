@@ -84,44 +84,48 @@ const data = await executePlaybookAsync('api_integration/auth0/user_management',
 **Playbook (user_management.yaml):**
 ```yaml
 workload:
-  request_id: ""        # Injected by gateway
-  gateway_url: "http://gateway.gateway.svc.cluster.local:8090"  # Injected by gateway
+  request_id: ""        # injected by the gateway
+  gateway_url: "http://gateway.gateway.svc.cluster.local:8090"  # injected by the gateway
   action: "list_users"
 
 workflow:
-  - step: query_users
+  - step: start
     tool:
       kind: postgres
-      command: "SELECT * FROM auth.users..."
+      auth: pg_auth
+      query: "SELECT user_id, email, name FROM auth.users ORDER BY user_id"
+    next:
+      spec: { mode: exclusive }
+      arcs:
+        - step: send_callback
+          when: "{{ workload.request_id }}"   # async call: answer through the gateway
+        - step: end                            # sync call: the result is the answer
 
   - step: send_callback
-    spec:
-      case_mode: exclusive
     tool:
-      kind: python
-      code: |
-        result = {"success": True, "users": context['query_users']['rows']}
-    case:
-      - when: "{{ event.name == 'call.done' and workload.request_id }}"
-        then:
-          - send_callback:
-              tool:
-                kind: http
-                method: POST
-                url: "{{ workload.gateway_url }}/api/internal/callback/async"
-                headers:
-                  Content-Type: application/json
-                data:
-                  request_id: "{{ workload.request_id }}"
-                  status: "COMPLETED"
-                  data: "{{ send_callback }}"
-          - next:
-              - step: end
+      kind: http
+      method: POST
+      url: "{{ workload.gateway_url }}/api/internal/callback/async"
+      json:
+        request_id: "{{ workload.request_id }}"
+        status: "COMPLETED"
+        data:
+          success: true
+          users: "{{ start.rows }}"
+          count: "{{ start.row_count }}"
+    next:
+      arcs:
+        - step: end
+
+  - step: end
+    tool:
+      kind: noop
 ```
 
 **Key Points:**
 - Gateway automatically injects `request_id` and `gateway_url` when `clientId` is passed to GraphQL
-- Playbook checks `workload.request_id` before sending callback (supports both async and sync execution)
+- The playbook routes on `workload.request_id`: an empty value renders as false, so a sync call skips the callback
+- The arcs are evaluated after `start` completes, so they can read its result; a failed step does not follow its arcs
 - Callback endpoint is `/api/internal/callback/async` (routes via SSE to specific client)
 - UI uses `executePlaybookAsync()` from `auth.js` which handles the SSE promise resolution
 
@@ -592,11 +596,18 @@ Playbooks need to send callbacks to the gateway. The `gateway_url` and `request_
 
 ```yaml
 workload:
-  request_id: "{{ request_id }}"
-  gateway_url: "{{ gateway_url | default('http://gateway.gateway.svc.cluster.local:8090') }}"
+  request_id: ""     # set by the gateway; merged with the request payload
+  gateway_url: "http://gateway.gateway.svc.cluster.local:8090"
 
 workflow:
-  # ... playbook steps ...
+  - step: start
+    tool:
+      kind: python
+      code: |
+        result = {"output": "hello"}
+    next:
+      arcs:
+        - step: send_result
 
   - step: send_result
     desc: Send result to gateway
@@ -604,15 +615,16 @@ workflow:
       kind: http
       method: POST
       url: "{{ workload.gateway_url }}/api/internal/callback"
-      headers:
-        Content-Type: application/json
-      data:
+      json:
         request_id: "{{ workload.request_id }}"
         execution_id: "{{ execution_id }}"
         status: "COMPLETED"
         data:
-          textOutput: "{{ result.output }}"
+          textOutput: "{{ start.output }}"
 ```
+
+The request body goes in `json:`; the `http` tool does not read `data:`. A step reads an
+earlier step's result by name (`{{ start.output }}`).
 
 ---
 

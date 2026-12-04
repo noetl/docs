@@ -49,46 +49,63 @@ Events exported to ClickHouse for analytics and AI agent access via MCP server. 
 
 ### 2. Human Decision Points
 
-Workflows can pause for human review using conditional routing:
+Workflows can route work to a human reviewer with a conditional arc:
 
 ```yaml
+workload:
+  approval_service_url: "https://approvals.example.com"
+
 workflow:
-  - step: validate_data_quality
+  - step: start
+    desc: Check data quality
     tool:
       kind: python
       code: |
-        # Check data quality metrics
         result = {"quality_score": 0.85, "anomalies": 12}
     next:
-      - when: "{{ validate_data_quality.quality_score < 0.9 }}"
-        then:
-          - step: await_human_approval  # Pause for review
-        args:
-          issue: "Data quality below threshold"
-          
-  - step: await_human_approval
+      spec: { mode: exclusive }
+      arcs:
+        - step: request_human_approval
+          when: "{{ output.quality_score < 0.9 }}"
+        - step: load_to_warehouse
+
+  - step: request_human_approval
     tool:
       kind: http
       method: POST
-      url: "{{ workflow_approval_service }}/requests"
-    # Execution pauses until approval received via callback
+      url: "{{ workload.approval_service_url }}/requests"
+      json:
+        execution_id: "{{ execution_id }}"
+        issue: "Data quality below threshold"
+        quality_score: "{{ start.quality_score }}"
+
+  - step: load_to_warehouse
+    tool:
+      kind: noop
 ```
+
+The `http` step only files the request; the execution does not wait for the answer. The
+approval service acts on the decision, for example by starting a follow-up playbook through
+`POST /api/execute` with the decision in its payload.
 
 ### 3. Feedback Collection
 
-Capture outcomes and human decisions:
+Capture outcomes and human decisions in a table of your own:
 
 ```yaml
 - step: record_decision
   tool:
     kind: postgres
-    table: execution_decisions
-    data:
-      execution_id: "{{ execution_id }}"
-      decision_maker: "{{ current_user }}"
-      action: "{{ vars.approval_action }}"
-      reasoning: "{{ vars.approval_comment }}"
-      timestamp: "{{ now() }}"
+    auth: pg_app
+    query: |
+      INSERT INTO execution_decisions
+        (execution_id, decision_maker, action, reasoning, decided_at)
+      VALUES ($1::bigint, $2, $3, $4, NOW())
+    params:
+      - "{{ workload.source_execution_id }}"
+      - "{{ workload.decision_maker }}"
+      - "{{ workload.approval_action }}"
+      - "{{ workload.approval_comment }}"
 ```
 
 ### 4. AI-Assisted Optimization

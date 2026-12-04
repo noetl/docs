@@ -4,6 +4,13 @@ sidebar_position: 12
 
 # Regression Testing
 
+:::caution[Partly out of date]
+The three-step pattern and the parallel, modular and conditional examples on this page are
+updated for server v3.165. Some later snippets still show the older Python-runtime forms
+(`libs:`, `vars:`, `sink:` and `result.data.command_0.rows`). Read those as outlines,
+and use the notes under the three-step pattern for the current result shapes.
+:::
+
 NoETL includes a self-testing framework that uses playbook composition to validate all test playbooks and prevent regressions. The framework leverages NoETL's native features rather than external testing tools.
 
 ## Overview
@@ -86,62 +93,71 @@ NoETL's asynchronous, event-driven architecture requires specific testing patter
 - Without wait, we might query events while they're still being written
 
 ```yaml
-# 1. Execute test playbook (triggers child execution chain)
+# 1. Run the test playbook and wait until it reaches a terminal status
 - step: test_playbook
   tool:
     kind: playbook
     path: tests/fixtures/playbooks/hello_world
+    return_step: end          # wait; the result is the child's status payload
+    timeout: 300
   next:
-    - step: wait_for_completion
-  # Parent step waits for child execution to complete
-  # Returns with child execution_id once child finishes
+    arcs:
+      - step: wait_for_completion
 
-# 2. Wait for event persistence and processing
+# 2. Give the event log a moment to catch up
 - step: wait_for_completion
   tool:
     kind: python
-    libs:
-      asyncio: asyncio
-    args: {}
     code: |
-      # Pure Python code - no imports, no def main()
-      await asyncio.sleep(3)  # Ensure events persisted
-      result = {"status": "success", "data": {"waited": True}}
+      import time
+      time.sleep(3)
+      result = {"waited": True}
   next:
-    - step: validate_results
-  # Gives time for all child events to be written to DB
+    arcs:
+      - step: validate_results
 
-# 3. Query events and validate
+# 3. Query the child's events, then record the verdict
 - step: validate_results
   tool:
-    kind: postgres
-    auth: "{{ workload.pg_auth }}"
-    command: |
-    WITH final_event AS (
-      SELECT status, event_type
-      FROM noetl.event
-      WHERE execution_id = {{ test_playbook.execution_id }}
-      ORDER BY event_id DESC LIMIT 1
-    ),
-    event_stats AS (
-      SELECT COUNT(*) as event_count
-      FROM noetl.event
-      WHERE execution_id = {{ test_playbook.execution_id }}
-    )
-    SELECT
-      f.status as final_status,
-      s.event_count,
-      CASE WHEN f.status = 'COMPLETED' AND s.event_count >= 3
-           THEN true ELSE false END as test_passed
-    FROM final_event f, event_stats s
-  sink:
-    tool:
-      kind: postgres
-      table: noetl_test.regression_results
-    data:
-      test_run_id: "{{ workload.test_run_id }}"
-      test_passed: "{{ result.data.command_0.rows[0].test_passed }}"
+    - check:
+        kind: postgres
+        auth: "{{ workload.pg_auth }}"
+        query: |
+          WITH final_event AS (
+            SELECT status, event_type
+            FROM noetl.event
+            WHERE execution_id = $1::bigint
+            ORDER BY event_id DESC LIMIT 1
+          ),
+          event_stats AS (
+            SELECT COUNT(*) AS event_count
+            FROM noetl.event
+            WHERE execution_id = $1::bigint
+          )
+          SELECT
+            f.status AS final_status,
+            s.event_count,
+            (f.status = 'COMPLETED' AND s.event_count >= 3) AS test_passed
+          FROM final_event f, event_stats s
+        params: ["{{ test_playbook.execution_id }}"]
+    - record:
+        kind: postgres
+        auth: "{{ workload.pg_auth }}"
+        query: |
+          INSERT INTO noetl_test.regression_results (test_run_id, test_passed)
+          VALUES ($1::bigint, $2)
+        params:
+          - "{{ workload.test_run_id }}"
+          - "{{ check.rows[0].test_passed }}"
 ```
+
+Notes on the current runtime:
+
+- Without `return_step` or `return_result`, a `kind: playbook` step returns at once with the
+  child's `execution_id` and does not wait.
+- A postgres query that starts with `SELECT` or `WITH` returns `{columns, rows, row_count}`,
+  so a later item reads `check.rows[0].test_passed`. Other statements return `{affected_rows}`.
+- There is no `sink:` on a step; write results with a postgres item, as above.
 
 ### Why the Wait Step is Necessary
 
@@ -625,11 +641,18 @@ Break large test suites into categories:
 ```yaml
 workflow:
   - step: start
+    tool:
+      kind: noop
     next:
-      - step: test_basic_category
-      - step: test_control_flow_category
-      - step: test_data_processing_category
+      spec: { mode: inclusive }
+      arcs:
+        - step: test_basic_category
+        - step: test_control_flow_category
+        - step: test_data_processing_category
 ```
+
+With `mode: inclusive` every arc is taken, so the three categories start in parallel.
+Without it the router is exclusive and only the first arc would run.
 
 ### 5. Summary Generation
 
@@ -640,19 +663,20 @@ Always generate summary at the end:
   tool:
     kind: postgres
     auth: "{{ workload.pg_auth }}"
-    command: |
-    INSERT INTO noetl_test.regression_summary (
-      test_run_id, total_tests, passed_tests,
-      failed_tests, success_rate
-    )
-    SELECT
-      {{ workload.test_run_id }},
-      COUNT(*),
-      COUNT(*) FILTER (WHERE test_passed = true),
-      COUNT(*) FILTER (WHERE test_passed = false),
-      ROUND(100.0 * COUNT(*) FILTER (WHERE test_passed = true) / NULLIF(COUNT(*), 0), 2)
-    FROM noetl_test.regression_results
-    WHERE test_run_id = {{ workload.test_run_id }}
+    query: |
+      INSERT INTO noetl_test.regression_summary (
+        test_run_id, total_tests, passed_tests,
+        failed_tests, success_rate
+      )
+      SELECT
+        $1::bigint,
+        COUNT(*),
+        COUNT(*) FILTER (WHERE test_passed = true),
+        COUNT(*) FILTER (WHERE test_passed = false),
+        ROUND(100.0 * COUNT(*) FILTER (WHERE test_passed = true) / NULLIF(COUNT(*), 0), 2)
+      FROM noetl_test.regression_results
+      WHERE test_run_id = $1::bigint
+    params: ["{{ workload.test_run_id }}"]
 ```
 
 ## Current Coverage
@@ -669,17 +693,23 @@ The framework currently tests:
 
 ### Parallel Test Execution
 
-Use array syntax in `next` to run tests concurrently:
+Use a list of step names in `next`, or an inclusive router, to run tests concurrently:
 
 ```yaml
 - step: start_tests
-  next:
-    - step: test_playbook_1
-    - step: test_playbook_2
-    - step: test_playbook_3
+  tool:
+    kind: noop
+  next: [test_playbook_1, test_playbook_2, test_playbook_3]
 ```
 
-All three tests will execute in parallel, improving performance.
+All three tests start in parallel. A list of targets (`- step: …`) is different: it is
+exclusive by default and runs only the first target whose `when` is true or absent.
+
+:::note[On the local runtime]
+At cli v6.4.x the local runtime ignores a `next` that is a plain list of names. Use an
+inclusive router (`next: {spec: {mode: inclusive}, arcs: [...]}`) if the playbook also
+has to run with `noetl run` locally.
+:::
 
 ### Conditional Testing
 
@@ -689,20 +719,15 @@ Skip tests based on conditions:
 - step: check_environment
   tool:
     kind: python
-    libs:
-      os: os
-    args: {}
     code: |
-      # Pure Python code - no imports, no def main()
-      result = {
-          "status": "success",
-          "data": {"skip_slow_tests": os.getenv("FAST_MODE") == "true"}
-      }
+      import os
+      result = {"skip_slow_tests": os.getenv("FAST_MODE") == "true"}
   next:
-    - when: "{{ not result.data.skip_slow_tests }}"
-      then:
-        - step: test_slow_playbook
-    - step: continue_tests
+    spec: { mode: exclusive }
+    arcs:
+      - step: test_slow_playbook
+        when: "{{ not output.skip_slow_tests }}"
+      - step: continue_tests
 ```
 
 ### Expected Results Baseline

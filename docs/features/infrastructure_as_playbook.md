@@ -6,6 +6,15 @@ description: Manage cloud infrastructure using NoETL playbooks - a Terraform/Cro
 
 # Infrastructure as Playbook (IaP)
 
+:::note[Which runtime these playbooks are for]
+The playbooks on this page target the **local CLI runtime** (`noetl iap`, `noetl run`,
+cli v6.4.5). They use the local dialect: `case:` blocks, step `vars:` and steps without
+a `tool`. The server refuses that dialect (`'case' blocks are not allowed in canonical
+format`), so they cannot be registered and run on a NoETL server as written. The local
+and server dialects have not been unified yet; see the CLI pages for the differences.
+:::
+
+
 Infrastructure as Playbook (IaP) is NoETL's approach to cloud infrastructure management, combining the declarative nature of Terraform with the Kubernetes-native reconciliation patterns of Crossplane, all within the familiar NoETL playbook DSL.
 
 > **Current state model (2026-11)**

@@ -1,5 +1,14 @@
 # Secret Manager Authentication Provider
 
+:::caution[Partly historical]
+The architecture and test sections below describe the Python implementation
+(`noetl/tools/shared/auth/resolver.py`, `provider: secret_manager` in a step's `auth`
+block). The current Rust server resolves secrets through **keychain entries** with a
+`provider` (`gcp`, `aws`, `azure`, `vault`, `k8s`); see the migration example below and
+[Auth and keychain reference](/docs/reference/auth_and_keychain_reference). The worker does
+not read `provider: secret_manager` inside a tool's `auth`.
+:::
+
 This document describes the Secret Manager authentication provider implementation in NoETL, which enables secure credential retrieval from external secret management systems like Google Secret Manager.
 
 ## Overview
@@ -458,45 +467,67 @@ See `tests/fixtures/playbooks/api_integration/amadeus_ai_api/` for complete exam
 
 ### From Manual Secret Fetching
 
-**Before** (17 steps with manual secret handling):
+**Before** (fetch and decode the secret in your own steps):
 ```yaml
 - step: get_openai_api_key
-  tool: http
-  method: GET
-  endpoint: https://secretmanager.googleapis.com/v1/...
-  # ... manual HTTP call
+  tool:
+    kind: http
+    method: GET
+    url: "https://secretmanager.googleapis.com/v1/projects/123/secrets/openai-api-key/versions/1:access"
+    auth: { type: gcp_adc }
+  next:
+    arcs:
+      - step: parse_openai_key
 
 - step: parse_openai_key
-  tool: python
-  code: |
-    import base64
-    def main(response):
-        return base64.b64decode(response['payload']['data']).decode()
+  tool:
+    kind: python
+    input:
+      response: "{{ get_openai_api_key.data }}"
+    code: |
+      import base64
+      result = {"key": base64.b64decode(response["payload"]["data"]).decode()}
+  next:
+    arcs:
+      - step: call_openai
 
 - step: call_openai
-  tool: http
-  headers:
-    Authorization: Bearer {{ parse_openai_key }}
+  tool:
+    kind: http
+    method: POST
+    url: https://api.openai.com/v1/chat/completions
+    headers:
+      Authorization: "Bearer {{ parse_openai_key.key }}"
 ```
 
-**After** (11 steps with declarative auth):
+**After** (a provider-backed keychain entry, resolved by the server):
 ```yaml
-- step: call_openai
-  tool: http
-  auth:
-    openai:
-      type: bearer
-      provider: secret_manager
-      key: projects/123/secrets/openai-api-key/versions/1
-      oauth_credential: google_oauth
-  # Auth automatically injected
+keychain:
+  - name: openai
+    provider: gcp                 # Google Secret Manager
+    map:
+      api_key: projects/123/secrets/openai-api-key/versions/1
+
+workflow:
+  - step: start
+    tool:
+      kind: http
+      method: POST
+      url: https://api.openai.com/v1/chat/completions
+      headers:
+        Authorization: "Bearer {{ keychain.openai.api_key }}"
 ```
+
+The server resolves `keychain.openai` from Secret Manager the first time a worker asks for
+it, caches it encrypted, and the worker renders `{{ keychain.openai.api_key }}` just before
+the call (`resolve_keychain_entry_with_meta`, `src/secrets/resolver.rs`;
+`src/services/credential.rs`). In the "before" form the key ends up in a step result; in the
+"after" form it does not.
 
 **Benefits**:
-- 6 fewer steps
-- Automatic caching
-- Template integration
-- Better security (no secrets in step results)
+- Two fewer steps
+- Caching on the server
+- The secret never appears in a step result
 
 ## Troubleshooting
 

@@ -49,194 +49,171 @@ Gateway Request → Check NATS K/V → Cache Hit? → Use cached session (sub-ms
 
 ## Database Schema
 
-First, provision the authentication schema:
+First, provision the authentication schema. The examples on this page use the playbook
+format the server accepts today (`noetl.io/v2`, a `start` step, a `tool` on every step,
+`next.arcs`). `pg_demo` is a credential of type `postgres`.
 
 ```yaml
-apiVersion: noetl.io/v1
+apiVersion: noetl.io/v2
 kind: Playbook
 metadata:
   name: provision_auth_schema
   path: api_integration/auth0/provision_auth_schema
 
-workbook:
-  - name: create_schema
-    tool: postgres
-    auth:
-      type: postgres
-      credential: pg_demo
-    query: |
-      CREATE SCHEMA IF NOT EXISTS auth;
-      
-      CREATE TABLE IF NOT EXISTS auth.users (
-        id SERIAL PRIMARY KEY,
-        user_id VARCHAR(255) UNIQUE NOT NULL,
-        email VARCHAR(255) UNIQUE,
-        auth0_id VARCHAR(255) UNIQUE NOT NULL,
-        name VARCHAR(255),
-        is_active BOOLEAN DEFAULT true,
-        created_at TIMESTAMP DEFAULT NOW(),
-        updated_at TIMESTAMP DEFAULT NOW()
-      );
-      
-      CREATE TABLE IF NOT EXISTS auth.sessions (
-        id SERIAL PRIMARY KEY,
-        session_token VARCHAR(255) UNIQUE NOT NULL,
-        user_id VARCHAR(255) REFERENCES auth.users(user_id),
-        created_at TIMESTAMP DEFAULT NOW(),
-        expires_at TIMESTAMP DEFAULT NOW() + INTERVAL '24 hours',
-        is_valid BOOLEAN DEFAULT true
-      );
-
 workflow:
   - step: start
-    next:
-      - step: create_schema
+    tool:
+      kind: postgres
+      auth: pg_demo
+      query: |
+        CREATE SCHEMA IF NOT EXISTS auth;
 
-  - step: create_schema
-    tool: workbook
-    name: create_schema
+        CREATE TABLE IF NOT EXISTS auth.users (
+          id SERIAL PRIMARY KEY,
+          user_id VARCHAR(255) UNIQUE NOT NULL,
+          email VARCHAR(255) UNIQUE,
+          auth0_id VARCHAR(255) UNIQUE NOT NULL,
+          name VARCHAR(255),
+          is_active BOOLEAN DEFAULT true,
+          created_at TIMESTAMP DEFAULT NOW(),
+          updated_at TIMESTAMP DEFAULT NOW()
+        );
+
+        CREATE TABLE IF NOT EXISTS auth.sessions (
+          id SERIAL PRIMARY KEY,
+          session_token VARCHAR(255) UNIQUE NOT NULL,
+          user_id VARCHAR(255) REFERENCES auth.users(user_id),
+          created_at TIMESTAMP DEFAULT NOW(),
+          expires_at TIMESTAMP DEFAULT NOW() + INTERVAL '24 hours',
+          is_valid BOOLEAN DEFAULT true
+        );
     next:
-      - step: end
+      arcs:
+        - step: end
 
   - step: end
+    tool:
+      kind: noop
 ```
 
 ## Login Playbook
 
-The main authentication playbook:
+The main authentication playbook. Values flow through `set:` into `ctx`, and a later step
+reads an earlier step's result by name (`create_session.rows[0]`). User input goes to
+Postgres through `params`, not by pasting it into the SQL.
 
 ```yaml
-apiVersion: noetl.io/v1
+apiVersion: noetl.io/v2
 kind: Playbook
 metadata:
   name: auth0_login
   path: api_integration/auth0/auth0_login
 
 workload:
-  auth0_token: ""  # JWT from Auth0 callback
+  auth0_token: ""  # JWT from the Auth0 callback
   client_ip: "127.0.0.1"
-
-workbook:
-  - name: decode_jwt
-    tool: python
-    code: |
-      import base64
-      import json
-      
-      def main(token):
-          """Decode JWT without external libraries."""
-          parts = token.split('.')
-          if len(parts) != 3:
-              return {"error": "Invalid JWT format"}
-          
-          payload = parts[1]
-          # Add padding if needed
-          padding = 4 - (len(payload) % 4)
-          if padding != 4:
-              payload += '=' * padding
-          
-          decoded = json.loads(base64.urlsafe_b64decode(payload))
-          return {
-              "sub": decoded.get("sub"),
-              "email": decoded.get("email"),
-              "name": decoded.get("name"),
-              "email_verified": decoded.get("email_verified", False)
-          }
-
-  - name: upsert_user
-    tool: postgres
-    auth:
-      type: postgres
-      credential: pg_demo
-    query: |
-      INSERT INTO auth.users (user_id, email, auth0_id, name)
-      VALUES (
-        '{{ vars.auth0_id }}',
-        '{{ vars.email }}',
-        '{{ vars.auth0_id }}',
-        '{{ vars.name }}'
-      )
-      ON CONFLICT (auth0_id) DO UPDATE SET
-        email = EXCLUDED.email,
-        name = EXCLUDED.name,
-        updated_at = NOW()
-      RETURNING user_id;
-
-  - name: create_session
-    tool: postgres
-    auth:
-      type: postgres
-      credential: pg_demo
-    query: |
-      INSERT INTO auth.sessions (session_token, user_id)
-      VALUES (
-        md5(random()::text || clock_timestamp()::text),
-        '{{ vars.user_id }}'
-      )
-      RETURNING session_token;
 
 workflow:
   - step: start
-    next:
-      - step: decode_token
+    desc: Decode the JWT payload (no signature check in this example)
+    tool:
+      kind: python
+      input:
+        token: "{{ workload.auth0_token }}"
+      code: |
+        import base64
+        import json
 
-  - step: decode_token
-    tool: workbook
-    name: decode_jwt
-    args:
-      token: "{{ workload.auth0_token }}"
-    vars:
-      auth0_id: "{{ result.data.sub }}"
-      email: "{{ result.data.email }}"
-      name: "{{ result.data.name }}"
+        def main(token):
+            parts = token.split('.')
+            if len(parts) != 3:
+                return {"valid": False, "error": "Invalid JWT format"}
+            payload = parts[1] + '=' * (-len(parts[1]) % 4)
+            decoded = json.loads(base64.urlsafe_b64decode(payload))
+            return {
+                "valid": bool(decoded.get("sub")),
+                "sub": decoded.get("sub"),
+                "email": decoded.get("email"),
+                "name": decoded.get("name"),
+            }
+    set:
+      ctx.auth0_id: "{{ output.sub }}"
+      ctx.email: "{{ output.email }}"
+      ctx.name: "{{ output.name }}"
     next:
-      - when: "{{ vars.auth0_id is defined }}"
-        then:
-          - step: upsert_user
-      - step: auth_failed
+      spec: { mode: exclusive }
+      arcs:
+        - step: upsert_user
+          when: "{{ output.valid }}"
+        - step: auth_failed
 
   - step: upsert_user
-    tool: workbook
-    name: upsert_user
-    vars:
-      user_id: "{{ result.data.command_1[0].user_id }}"
+    tool:
+      kind: postgres
+      auth: pg_demo
+      # A WITH … SELECT returns rows; a bare INSERT … RETURNING returns only affected_rows.
+      query: |
+        WITH u AS (
+          INSERT INTO auth.users (user_id, email, auth0_id, name)
+          VALUES ($1, $2, $1, $3)
+          ON CONFLICT (auth0_id) DO UPDATE SET
+            email = EXCLUDED.email, name = EXCLUDED.name, updated_at = NOW()
+          RETURNING user_id
+        )
+        SELECT user_id FROM u
+      params: ["{{ ctx.auth0_id }}", "{{ ctx.email }}", "{{ ctx.name }}"]
+    set:
+      ctx.user_id: "{{ output.rows[0].user_id }}"
     next:
-      - step: create_session
+      arcs:
+        - step: create_session
 
   - step: create_session
-    tool: workbook
-    name: create_session
-    vars:
-      session_token: "{{ result.data.command_1[0].session_token }}"
+    tool:
+      kind: postgres
+      auth: pg_demo
+      query: |
+        WITH s AS (
+          INSERT INTO auth.sessions (session_token, user_id)
+          VALUES (md5(random()::text || clock_timestamp()::text), $1)
+          RETURNING session_token
+        )
+        SELECT session_token FROM s
+      params: ["{{ ctx.user_id }}"]
     next:
-      - step: success
+      arcs:
+        - step: success
 
   - step: success
-    tool: python
-    code: |
-      def main(session_token, user_id, email):
-          return {
-              "status": "success",
-              "session_token": session_token,
-              "user_id": user_id,
-              "email": email
-          }
-    args:
-      session_token: "{{ vars.session_token }}"
-      user_id: "{{ vars.user_id }}"
-      email: "{{ vars.email }}"
+    tool:
+      kind: python
+      input:
+        session_token: "{{ create_session.rows[0].session_token }}"
+        user_id: "{{ ctx.user_id }}"
+        email: "{{ ctx.email }}"
+      code: |
+        result = {
+            "status": "success",
+            "session_token": session_token,
+            "user_id": user_id,
+            "email": email,
+        }
     next:
-      - step: end
+      arcs:
+        - step: end
 
   - step: auth_failed
-    tool: python
-    code: |
-      def main():
-          return {"status": "error", "message": "Authentication failed"}
+    tool:
+      kind: python
+      code: |
+        result = {"status": "error", "message": "Authentication failed"}
     next:
-      - step: end
+      arcs:
+        - step: end
 
   - step: end
+    tool:
+      kind: noop
 ```
 
 ## Session Validation
@@ -244,7 +221,7 @@ workflow:
 Validate session tokens for protected routes:
 
 ```yaml
-apiVersion: noetl.io/v1
+apiVersion: noetl.io/v2
 kind: Playbook
 metadata:
   name: auth0_validate_session
@@ -253,66 +230,54 @@ metadata:
 workload:
   session_token: ""
 
-workbook:
-  - name: validate
-    tool: postgres
-    auth:
-      type: postgres
-      credential: pg_demo
-    query: |
-      SELECT 
-        s.session_token,
-        s.user_id,
-        u.email,
-        u.name,
-        s.expires_at > NOW() AS is_valid
-      FROM auth.sessions s
-      JOIN auth.users u ON s.user_id = u.user_id
-      WHERE s.session_token = '{{ workload.session_token }}'
-        AND s.is_valid = true
-        AND s.expires_at > NOW();
-
 workflow:
   - step: start
+    tool:
+      kind: postgres
+      auth: pg_demo
+      query: |
+        SELECT s.session_token, s.user_id, u.email, u.name
+        FROM auth.sessions s
+        JOIN auth.users u ON s.user_id = u.user_id
+        WHERE s.session_token = $1
+          AND s.is_valid = true
+          AND s.expires_at > NOW()
+      params: ["{{ workload.session_token }}"]
     next:
-      - step: validate
-
-  - step: validate
-    tool: workbook
-    name: validate
-    vars:
-      session_valid: "{{ result.data.command_1 | length > 0 }}"
-      user_data: "{{ result.data.command_1[0] if result.data.command_1 else {} }}"
-    next:
-      - when: "{{ vars.session_valid }}"
-        then:
-          - step: valid_session
-      - step: invalid_session
+      spec: { mode: exclusive }
+      arcs:
+        - step: valid_session
+          when: "{{ output.row_count > 0 }}"
+        - step: invalid_session
 
   - step: valid_session
-    tool: python
-    code: |
-      def main(user_data):
-          return {
-              "status": "valid",
-              "user_id": user_data.get("user_id"),
-              "email": user_data.get("email"),
-              "name": user_data.get("name")
-          }
-    args:
-      user_data: "{{ vars.user_data }}"
+    tool:
+      kind: python
+      input:
+        user: "{{ start.rows[0] }}"
+      code: |
+        result = {
+            "status": "valid",
+            "user_id": user.get("user_id"),
+            "email": user.get("email"),
+            "name": user.get("name"),
+        }
     next:
-      - step: end
+      arcs:
+        - step: end
 
   - step: invalid_session
-    tool: python
-    code: |
-      def main():
-          return {"status": "invalid", "message": "Session expired or invalid"}
+    tool:
+      kind: python
+      code: |
+        result = {"status": "invalid", "message": "Session expired or invalid"}
     next:
-      - step: end
+      arcs:
+        - step: end
 
   - step: end
+    tool:
+      kind: noop
 ```
 
 ## Frontend Integration
@@ -350,7 +315,7 @@ if (idToken) {
 
 ```bash
 # 1. Register the playbooks
-noetl register playbook tests/fixtures/playbooks/api_integration/auth0/provision_auth_schema.yaml
+noetl register playbook --file tests/fixtures/playbooks/api_integration/auth0/provision_auth_schema.yaml
 
 # 2. Execute locally to provision schema
 noetl run tests/fixtures/playbooks/api_integration/auth0/provision_auth_schema.yaml -v
