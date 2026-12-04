@@ -6,6 +6,20 @@ description: Reference-first result storage for NoETL DSL — NATS KV for small 
 
 # Result Storage & References — current DSL
 
+:::caution[Not the current runtime]
+This page was written as a design document, partly for the retired Python runtime, and
+describes constructs that the current server (noetl/server v3.165.5), worker (v6.19.2) and
+tools (v4.7.3) do not implement. What differs:
+
+- Policy rules see `output` (`status`, `data`, `error`) and `_attempt`, not `outcome`; there is no `_prev` (`task_sequence.rs`).
+- There is no step-level `sink:` or `save:` key; write results with a tool (for example a `postgres` item in a tool list).
+
+For what runs today, use the [DSL overview](/docs/reference/dsl/), the
+[Generated DSL reference](/docs/reference/dsl/generated/) and
+[The NoETL Book](https://book.noetl.dev) Chapters 4 to 7.
+:::
+
+
 This document **merges and supersedes** the older result/TempRef docs and updates them to the **latest current DSL** rules:
 
 - No `sink` concept: **“sink” is a pattern**, not a tool kind.

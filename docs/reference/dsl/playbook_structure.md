@@ -1,354 +1,173 @@
 ---
 sidebar_position: 3
-title: Playbook Structure (standard)
-description: standard NoETL playbook structure and section semantics for DSL v2 
+title: Playbook Structure
+description: The sections of a NoETL playbook (noetl.io/v2) and what the server and the local runtime do with each.
 ---
 
-# NoETL Playbook Structure Guide 
+# Playbook Structure
 
-This guide defines the **standard** NoETL playbook document structure and how it maps to the runtime model.
+This page walks through each section of a playbook as the code implements it. It was
+checked against noetl/server v3.165.5, noetl/worker v6.19.2, noetl/tools v4.7.3 and
+noetl/cli v6.4.5. The exact field list is in the [Generated DSL reference](./generated/grammar);
+the constructs are explained at length in
+[The NoETL Book, Chapter 4](https://book.noetl.dev/ch04-00-anatomy-of-a-playbook.html).
 
-Standard runtime principles (v10):
-- Step = **admission** (`step.spec.policy.admit`) + **tool pipeline** (`step.tool`) + **router** (`step.next` with Petri-net **arcs**)
-- Retry/pagination/polling/branching inside a step are expressed via **task policy**: `task.spec.policy.rules`
-- Result handling is **reference-first** (no special `sink` tool kind; “sink” is a pattern)
-- Runtime scopes: `workload` (immutable), `ctx` (execution-scoped), `iter` (iteration-scoped), `args` (token payload), plus pipeline locals (`_prev`, `_task`, `_attempt`, `outcome`)
-
-> **Non-standard removals:** There is **no** playbook-root `vars`, **no** `step.when`, **no** tool-level `eval/expr`, and **no** `step.spec.next_mode`. Use `spec.policy` and `next.spec` instead.
-
-> **Task format:** Tasks use the standard format with explicit `name:` field (e.g., `{ name: "task_name", kind: "http", ... }`).
-> Tasks without names get synthetic labels (`task_0`, `task_1`, ...).
-> See [Step Specification](./step_spec.md#7-tasks-and-tool-list-shapes-must) for details.
-
----
-
-## 1) Overview
-
-A NoETL playbook is a YAML document that defines a workflow as a set of steps and transitions.
-
-**Root sections are limited to:**
-- `apiVersion`
-- `kind`
-- `metadata`
-- `keychain` (optional but recommended)
-- `executor` (optional)
-- `workload`
-- `workflow`
-- `workbook` (optional)
-
-**Root restrictions (standard):**
-- `vars` MUST NOT appear at playbook root level.
-- If credentials are referenced by name (for example `auth: pg_k8s`), they SHOULD be declared under root `keychain`.
-- Any runtime knobs MUST be expressed under `spec` at their respective scope.
-
----
-
-## 2) Basic structure 
+## A complete example
 
 ```yaml
 apiVersion: noetl.io/v2
 kind: Playbook
 
 metadata:
-  name: example_playbook
-  path: workflows/example_playbook
-  version: "2.0"
-  description: Example playbook using current DSL structure
-
-keychain:
-  - name: pg_k8s
-    kind: postgres_credential
-
-executor:
-  kind: distributed
-  spec:
-    pool: default
+  name: fetch_and_store
+  path: examples/fetch_and_store
+  description: Fetch a page of records, keep the count, and store them
 
 workload:
-  api_url: "https://api.example.com"
+  api_url: https://api.example.com
   page_size: 50
+
+keychain:
+  - name: example_api
+    provider: gcp
+    map:
+      api_key: projects/my-project/secrets/example-api-key/versions/latest
+
+workbook:
+  - name: save_records
+    tool:
+      kind: postgres
+      auth: pg_main
+      query: "INSERT INTO fetch_log (fetched) VALUES ({{ fetched }})"
 
 workflow:
   - step: start
-    desc: Entry transition (pure routing)
-    next:
-      spec: { mode: exclusive }
-      arcs:
-        - step: fetch_transform_store
-
-  - step: fetch_transform_store
-    desc: Fetch → transform → store
     tool:
-      - name: fetch_page
+      - name: fetch
         kind: http
         method: GET
-        url: "{{ workload.api_url }}/data"
-        params:
-          page: 1
-          pageSize: "{{ workload.page_size }}"
-        spec:
-          timeout: { connect: 5, read: 15 }
-          policy:
-            rules:
-              - when: "{{ outcome.status == 'error' and outcome.http.status in [429,500,502,503,504] }}"
-                then: { do: retry, attempts: 5, backoff: exponential, delay: 2 }
-              - when: "{{ outcome.status == 'error' }}"
-                then: { do: fail }
-              - else:
-                  then: { do: continue }
-
-      - name: transform
-        kind: python
-        args: { data: "{{ _prev }}" }
-        code: |
-          result = {"items": data}
-
-      - name: store
-        kind: postgres
-        auth: pg_k8s
-        command: "INSERT INTO ..."
+        url: "{{ workload.api_url }}/records?limit={{ workload.page_size }}"
+        headers:
+          Authorization: "Bearer {{ keychain.example_api.api_key }}"
         spec:
           policy:
             rules:
-              - when: "{{ outcome.status == 'error' and outcome.pg.code in ['40001','40P01'] }}"
-                then: { do: retry, attempts: 5, backoff: exponential, delay: 2 }
-              - when: "{{ outcome.status == 'error' }}"
+              - when: "{{ output.status == 'error' and _attempt < 3 }}"
+                then: { do: retry, delay: 2, backoff: exponential }
+              - when: "{{ output.status == 'error' }}"
                 then: { do: fail }
-              - else:
-                  then: { do: continue }
-
+    set:
+      ctx.fetched: "{{ output.fetch.data | length }}"
     next:
       spec: { mode: exclusive }
       arcs:
-        - step: end
-          when: "{{ event.name == 'step.done' }}"
+        - step: store
+          when: "{{ fetched | int > 0 }}"
+        - step: nothing_to_do
 
-  - step: end
-    desc: Terminal transition
+  - step: store
     tool:
-      - name: done
-        kind: noop
+      kind: workbook
+      name: save_records
+
+  - step: nothing_to_do
+    tool:
+      kind: noop
 ```
 
----
+This is a server playbook. The local runtime cannot run it as written, because it does
+not read tool lists or `kind: workbook` (see [the table at the end](#server-and-local-runtime)).
 
-## 3) Metadata
+## `apiVersion`, `kind`, `metadata`
 
-The `metadata` section describes the playbook itself.
+- `apiVersion` must be exactly `noetl.io/v2` and `kind` exactly `Playbook`; the server
+  refuses anything else (`validate_playbook`, `src/playbook/parser.rs`).
+- `metadata.name` is required. `path` is the catalog path the playbook registers under.
+  `description` and `labels` (a string map) are optional.
+- Other `metadata` keys are kept. Some have meaning: `expose.mcp` and `expose.agent` publish
+  the playbook as an MCP tool or an A2A agent, and `catalog.hot_reload` lists sub-playbooks
+  that may resolve `@latest` inside a pinned execution. Each is behind a server flag; the
+  [generated reference](./generated/) lists them.
 
-Typical fields:
-- `name` (required)
-- `path` (required)
-- `version` (recommended)
-- `description` (recommended)
-- `tags`, `labels` (optional)
+## `workload`
 
-Example:
+A map of inputs with defaults. The execute request's payload overrides them. Templates
+read them as `{{ workload.<key> }}` or, on the server, as plain `{{ <key> }}`.
 
-```yaml
-metadata:
-  name: amadeus_ai_api
-  path: api_integration/amadeus_ai_api
-  version: "2.0"
-  description: Complete Amadeus AI travel API integration
-  tags: [api, travel, llm]
-```
+## `keychain`
 
----
+A list that says how credential aliases are **sourced** when they are not simply
+credentials registered with the server. Each entry has a `name` and fields such as
+`provider` (`gcp`, `aws`, `azure`, `vault`, `k8s`), `map` (output key to secret path),
+`auth`, and residency controls (`region`, `residency`, `allowed_regions`,
+`no_broker_fallback`).
 
-## 4) Executor (optional)
+Steps use a credential in two ways:
 
-`executor` configures **where and how** the playbook is executed (local vs distributed, worker pool selection, queue backend, etc.).
+- `auth: <alias>` (or `credential: <alias>`) on the tool. The worker fetches the
+  credential and merges it into the tool's configuration by credential type.
+- `{{ keychain.<alias>.<field> }}` in a template. The server leaves `keychain.*`
+  templates unrendered and the worker renders them, so the secret never enters the
+  command or the event log.
 
-The section MUST follow the pattern:
+An unresolved `keychain.*` template renders as an empty string unless the worker runs
+with `NOETL_KEYCHAIN_STRICT=true`. The server refuses to register a playbook that
+contains obvious secret material (PEM keys, service-account JSON, JWTs, provider tokens).
 
-```yaml
-executor:
-  kind: distributed | local | hybrid
-  spec: { ... }
-```
+## `workbook`
 
-Executor knobs may be inherited by lower scopes via `spec` merge precedence (see §6.4).
+A **list** of named reusable tools: each entry is `{name, tool, sink?}`, and `tool` is a
+single tool, not a list. A step uses one with `tool: {kind: workbook, name: <entry>}`. The
+server replaces the step's tool with the entry's tool when it parses the playbook and
+merges the step's `args` over the entry's `args` (`resolve_workbook_references`,
+`src/playbook/parser.rs`). An unknown name is an error that lists the names that exist.
 
----
+## `workflow`
 
-## 5) Workload (immutable input)
+A list of steps. Each step has a unique `step` name and a `tool`; one step must be named
+`start`. The keys of a step, the four forms of `next`, conditions, `set:`, `loop:` and
+ordered tool lists are described on the [DSL overview](./). In short:
 
-`workload` provides default inputs and configuration for the playbook.
+- **Routing** is `next`: a name, a list of names, a list of `{step, when?, args?}`
+  targets, or a router `{spec: {mode}, arcs: [{step, when?, set?}]}`. Exclusive by default.
+- **Guards** are `when` on an arc (evaluated after the step completes, with `output`) or
+  on a step (evaluated before dispatch; a false guard skips the step and follows its
+  `next`).
+- **State** passes between steps with `set:`. Step and root `vars:` are not read by the
+  server.
+- **Retry** works through `spec.policy.rules` on an item of a tool list. `spec.on_error`,
+  `spec.timeout` and `tool.eval` are parsed and not applied.
 
-At runtime, the server merges:
-1) playbook `workload` defaults
-2) execution request payload overrides
+## Root keys that do not exist
 
-This merged workload is immutable and available as `workload.*` in templates.
+These appear in older pages and examples. The server does not have them:
 
----
+| Written as | What happens | Use instead |
+|---|---|---|
+| `executor:` at the root | ignored by the server (the local CLI reads it) | nothing; pools are chosen by deployment |
+| `case:` on a step | refused at registration | `step.when` and `next` arcs with `when` |
+| a step with no `tool` | refused (`tool` is required) | `tool: {kind: noop}` |
+| `step.spec.policy.admit` | ignored | `step.when` |
+| `set_ctx`, `set_iter` in a policy rule | ignored | `then.set` in the rule, or step `set:` |
+| `outcome.*`, `_prev`, `event.name == 'step.done'` | undefined; they render as an empty string | `output.*`, the earlier task's label, a guard on `output` |
+| `loop: {mode: parallel}` | `mode` ignored; the loop runs sequentially | `loop: {spec: {mode: parallel}}` |
+| `apiVersion: noetl.io/v1` | refused | `noetl.io/v2` |
 
-## 6) Workflow (steps and routing)
+## Server and local runtime
 
-`workflow` is a list of steps. Steps form a directed graph using `next.arcs[]`.
+The local runtime (`noetl run`, noetl/cli) parses the same documents with its own types,
+and they differ. From the book's CI-checked examples at CLI v6.4.x:
 
-### 6.1 Step = transition (Petri-net)
-In current DSL there are no special step “types” like `start`, `end`, `condition`.
-Instead, behavior is expressed with:
-- **Admission**: `step.spec.policy.admit.rules` (server-side)
-- **Execution**: `step.tool` ordered pipeline (worker-side)
-- **Routing**: `step.next.spec.mode` + `step.next.arcs[].when` (server-side)
+| Feature | Server | Local |
+|---|---|---|
+| First step | the step named `start` | the first step in the list (or `--target`) |
+| `tool` on every step | required | optional |
+| `case:` | refused | still runs |
+| `next: b`, `next: [a, b]` | followed | ignored; the run stops after the step |
+| Templates | minijinja; undefined renders empty | token substitution; four filters; unknown names left in place |
+| `set:` / step `vars:` | `set:` works, `vars:` ignored | `vars:` works, `set:` ignored |
+| `loop:` | sequential, parallel, cursor | ignored; the step runs once |
+| Tool lists, `kind: workbook` | supported | refused |
 
-### 6.2 Step admission (`step.spec.policy.admit`)
-Admission is evaluated by the **server** before scheduling a step run.
-
-```yaml
-- step: do_work
-  spec:
-    policy:
-      admit:
-        rules:
-          - when: "{{ args.enabled == true }}"
-            then: { allow: true }
-          - else:
-              then: { allow: false }
-  tool: ...
-```
-
-If admission policy is omitted, the step defaults to **allow**.
-
-### 6.3 Tool pipeline (`step.tool`)
-A step may contain a `tool` list which is an **ordered pipeline** of labeled tasks.
-
-- The worker executes tasks top-to-bottom.
-- `_prev` threads previous task output to the next task (standard: `_prev = outcome.result`).
-- Each task may define `task.spec.policy.rules` to control execution flow inside the pipeline:
-  - `retry`, `jump`, `continue`, `break`, `fail`
-
-### 6.4 Spec precedence (Standard)
-`spec` MAY be defined at multiple levels. Inner scopes override outer scopes on overlap.
-
-Recommended precedence for effective task configuration:
-
-`kind defaults` → `executor.spec` → `step.spec` → `loop.spec` → `task.spec`
-
-### 6.5 Routing (`step.next` router with arcs)
-`next` is a router object that owns routing mode and the arc list.
-
-```yaml
-next:
-  spec:
-    mode: exclusive | inclusive   # default exclusive
-  arcs:
-    - step: success
-      when: "{{ event.name == 'step.done' }}"
-      args: { ... }               # token payload
-    - step: failure
-      when: "{{ event.name == 'step.failed' }}"
-```
-
-If multiple arcs match:
-- `exclusive`: first matching arc fires (stable YAML order)
-- `inclusive`: all matching arcs fire (fan-out)
-
-### 6.6 Loop (fan-out and iteration)
-A step may define `loop` to repeat its pipeline over a collection.
-
-```yaml
-- step: per_endpoint
-  loop:
-    spec:
-      mode: parallel
-      max_in_flight: 10
-    in: "{{ workload.endpoints }}"
-    iterator: endpoint
-  tool:
-    - name: fetch
-      kind: http
-      url: "{{ workload.api_url }}{{ iter.endpoint.path }}"
-```
-
-In `parallel` loop mode:
-- each iteration has isolated `iter.*`
-- cross-step writes via `set_ctx` must be restricted until reducers/atomics exist
-
----
-
-## 7) Runtime scopes vs document fields
-
-These are **runtime scopes** available during evaluation (NOT playbook root keys):
-
-- `workload.*` — immutable merged input
-- `ctx.*` — execution-scoped mutable context (event-sourced patches)
-- `iter.*` — loop iteration scoped state (isolated per iteration)
-- `args.*` — token payload from `next.arcs[].args`
-- Pipeline locals:
-  - `_prev` — previous task output
-  - `_task` — current task label
-  - `_attempt` — current attempt number
-  - `outcome` — tool outcome envelope (within task policy evaluation)
-  - `event` — boundary event envelope (within routing evaluation)
-
----
-
-## 8) Workbook (optional)
-
-`workbook` is optional and reserved for a catalog of named reusable tasks/templates.
-It is not required for the standard baseline and may be introduced gradually.
-
-Example placeholder:
-
-```yaml
-workbook:
-  tasks:
-    fetch_assessments:
-      kind: http
-      method: GET
-      url: "{{ workload.api_url }}/api/v1/assessments"
-```
-
----
-
-## 9) Common patterns (Standard)
-
-### 9.1 Retry (task policy)
-```yaml
-- name: fetch
-  kind: http
-  url: "{{ workload.api_url }}/data"
-  spec:
-    policy:
-      rules:
-        - when: "{{ outcome.status == 'error' and outcome.http.status in [429,500,502,503,504] }}"
-          then: { do: retry, attempts: 10, backoff: exponential, delay: 2 }
-        - when: "{{ outcome.status == 'error' }}"
-          then: { do: fail }
-        - else:
-            then: { do: continue }
-```
-
-### 9.2 Pagination (jump + iter state)
-```yaml
-- name: paginate
-  kind: noop
-  spec:
-    policy:
-      rules:
-        - when: "{{ iter.has_more == true }}"
-          then:
-            do: jump
-            to: fetch_page
-            set_iter:
-              page: "{{ (iter.page | int) + 1 }}"
-        - else:
-            then: { do: break }
-```
-
-### 9.3 “Sink” (pattern, not a tool kind)
-A sink is a storage-writing task in the pipeline that returns a reference (ResultRef).
-
----
-
-## Links
-- DSL Specification (standard): [spec](./spec)
-- Formal Specification (standard): [formal_specification](./formal_specification)
-- Execution Model (standard): [execution_model](./execution_model)
-- Retry Handling (standard): [retry_mechanism](../retry_mechanism)
-- Result Storage (standard): [result_storage](../result_storage)
-- Pagination (standard): [pagination](./pagination)
+Write playbooks for the server's rules (a `start` step, a `tool` on every step, targets or
+routers in `next`, no `case:`) and both runtimes accept their structure.

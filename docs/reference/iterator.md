@@ -6,6 +6,21 @@ description: Loop over collections using the step loop attribute (iter-scoped st
 
 # Loop Iteration 
 
+:::caution[Not the current runtime]
+This page was written as a design document, partly for the retired Python runtime, and
+describes constructs that the current server (noetl/server v3.165.5), worker (v6.19.2) and
+tools (v4.7.3) do not implement. What differs:
+
+- `set_ctx` / `set_iter` do not exist; a policy rule writes values with `then.set`, and a step with `set:` (`tools/src/tools/task_sequence.rs`, `orchestrate-core/src/state.rs`).
+- Policy rules see `output` (`status`, `data`, `error`) and `_attempt`, not `outcome`; there is no `_prev` (`task_sequence.rs`).
+- Loop mode goes under `loop.spec.mode`; `loop.spec.max_in_flight` is parsed but does not throttle anything.
+
+For what runs today, use the [DSL overview](/docs/reference/dsl/), the
+[Generated DSL reference](/docs/reference/dsl/generated/) and
+[The NoETL Book](https://book.noetl.dev) Chapters 4 to 7.
+:::
+
+
 The `loop:` **step attribute** enables iterating over collections with configurable execution modes.
 
 **Key rules**

@@ -6,6 +6,22 @@ description: standard rules for initiating execution, Petri-net routing via next
 
 # Workflow Entry, Routing, and Termination 
 
+:::caution[Not the current runtime]
+This page was written as a design document, partly for the retired Python runtime, and
+describes constructs that the current server (noetl/server v3.165.5), worker (v6.19.2) and
+tools (v4.7.3) do not implement. What differs:
+
+- `set_ctx` / `set_iter` do not exist; a policy rule writes values with `then.set`, and a step with `set:` (`tools/src/tools/task_sequence.rs`, `orchestrate-core/src/state.rs`).
+- There is no `step.done` / `step.failed` event to route on. `event.name` is set only for a loop step's arcs, to `loop.done`; other arcs route on `output` (`orchestrate-core/src/orchestrator.rs`). A failed step does not follow its `next` arcs.
+- There is no root `executor:` key in the server grammar; only the local CLI reads it.
+- `step.when`, `spec.next_mode` and root `vars` are in the grammar (root `vars` is parsed but unused); the claim that they were removed is wrong.
+
+For what runs today, use the [DSL overview](/docs/reference/dsl/), the
+[Generated DSL reference](/docs/reference/dsl/generated/) and
+[The NoETL Book](https://book.noetl.dev) Chapters 4 to 7.
+:::
+
+
 This document defines **standard** semantics for:
 - workflow initiation (entry selection),
 - step routing (Petri-net **arcs**),

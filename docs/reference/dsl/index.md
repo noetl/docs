@@ -1,161 +1,271 @@
 ---
 sidebar_position: 1
 title: NoETL DSL
-description: current DSL reference for NoETL playbooks (noetl.io/v2)
+description: The NoETL playbook DSL (noetl.io/v2) as the server parses and runs it today.
 ---
 
-# NoETL DSL Reference 
+# NoETL DSL Reference
 
-The NoETL Domain-Specific Language (DSL) defines how playbooks are structured and executed under the **current DSL** model.
+A NoETL playbook is a YAML document with `apiVersion: noetl.io/v2` and `kind: Playbook`.
+This page describes the DSL **as the code implements it**. It was checked against
+noetl/server v3.165.5 (`orchestrate-core`, unchanged in substance since v3.161.2),
+noetl/worker v6.19.2, noetl/tools v4.7.3 and noetl/cli v6.4.5.
 
-## Generated reference
+- **Exact grammar:** the [Generated DSL reference](./generated/) is rendered from the
+  Rust types the server parses with. When this page and the generated pages disagree,
+  the generated pages win.
+- **Long form:** [The NoETL Book](https://book.noetl.dev), Chapters 4 to 7, explains every
+  construct with examples that CI runs or validates.
+- A running server reports the grammar it serves at `GET /api/dsl/version`.
 
-The exact current grammar and tool kinds, generated from the code that parses playbooks:
-[Generated DSL reference](./generated/). The guides below explain the concepts.
+:::warning[Older pages in this section]
+Several pages in this section (the "v10" step spec, the formal and detailed
+specifications, the execution model, the mental model and the patterns comparison)
+were written as **design documents** for the retired Python runtime or for features
+that were never built. They use names that the current runtime does not have, such as
+`set_ctx`, `set_iter`, `outcome`, `_prev`, `step.spec.policy.admit`, a root `executor:`
+block and `event.name == 'step.done'`. Each of those pages now carries a notice saying
+what differs. Use this page and the generated reference for what runs today.
+:::
 
-## Start Here
+## A minimal playbook
 
-- [NoETL standard Step Spec (v10)](./step_spec) - Latest decisions (policies, routing, loops, spec layering)
-- [DSL Specification (standard)](./spec) - Normative playbook/step schema + semantics
-- [DSL Specification (Detailed)](./dsl_specification) - Full technical walkthrough
-- [Formal Specification (standard)](./formal_specification) - Normative execution model and grammar notes
-
-## Runtime
-
-- [Execution Model](./execution_model) - Control plane vs data plane responsibilities
-- [Runtime Event Model](./runtime_events) - standard event taxonomy and envelope
-- [Runtime Results](./runtime_results) - Reference-first storage (ResultRef/Manifest patterns)
-- [Pagination](./pagination) - Streaming pagination with `jump`/`break` inside iterations
-
-## Analysis
-
-- [DSL Analysis & Evaluation](./dsl_analysis_and_evaluation) - Turing-completeness, BPMN 2.0 coverage, and Petri net analysis
-- [Workflow Patterns Comparison](./workflow_patterns_comparison) - Van der Aalst patterns comparison across NoETL, BPMN, Argo, GitHub Actions, Step Functions
-
----
-
-## DSL Overview
-
-### Minimal playbook 
+This playbook is valid on the server and runs the same way on the local runtime
+(`noetl run`):
 
 ```yaml
 apiVersion: noetl.io/v2
 kind: Playbook
-
 metadata:
-  name: example_workflow
-  path: workflows/example
-  version: "2.0"
-
-keychain:
-  - name: pg_k8s
-    kind: postgres_credential
-
+  name: hello
+  path: examples/hello
 workload:
-  api_url: "https://api.example.com"
-
+  who: world
 workflow:
   - step: start
-    next:
-      spec: { mode: exclusive }
-      arcs:
-        - step: fetch
-
-  - step: fetch
     tool:
-      - call:
-          kind: http
-          method: GET
-          url: "{{ workload.api_url }}/ping"
-          spec:
-            policy:
-              rules:
-                - when: "{{ outcome.status == 'error' and outcome.http.status in [429,500,502,503,504] }}"
-                  then: { do: retry, attempts: 5, backoff: exponential, delay: 2 }
-                - when: "{{ outcome.status == 'error' }}"
-                  then: { do: fail }
-                - else:
-                    then:
-                      do: break
-                      set_ctx:
-                        ping_ok: true
+      kind: rhai
+      code: |
+        "hello, {{ workload.who }}"
     next:
-      spec: { mode: exclusive }
-      arcs:
-        - step: end
-          when: "{{ event.name == 'step.done' }}"
-
-  - step: end
+      - step: report
+  - step: report
     tool:
-      - done:
-          kind: noop
+      kind: noop
 ```
 
-### Key Concepts
+## Top-level keys
 
-| Concept | Description |
-|---------|-------------|
-| **Playbook** | Top-level YAML document: `metadata`, optional `keychain`, optional `executor`, `workload`, `workflow`, optional `workbook` |
-| **Keychain** | Optional credential declarations resolved before execution; exposed as `keychain.*` (read-only) |
-| **Workload** | Immutable merged input (playbook defaults + request payload) |
-| **ctx** | Execution-scoped mutable context, patched via task policy actions (`set_ctx`) |
-| **iter** | Iteration-scoped mutable context inside loops (`step.loop`), patched via `set_iter` |
-| **Step** | Petri-net transition: admission policy + ordered tool pipeline + `next` router arcs |
-| **Task** | Labeled tool invocation in a pipeline (evaluated by the worker) |
-| **Next router** | `step.next` with `next.spec` + `next.arcs[]` (evaluated by the server) |
+From `Playbook` in `orchestrate-core/src/playbook.rs`:
 
-### Available Tool Kinds
+| Key | Required | What it is |
+|---|---|---|
+| `apiVersion` | yes | Must be exactly `noetl.io/v2`; anything else is refused |
+| `kind` | yes | Must be exactly `Playbook` |
+| `metadata` | yes | `name` (required), `path`, `description`, `labels`, plus any extra keys (for example `version`, `expose.mcp`, `expose.agent`, `catalog.hot_reload`) |
+| `workflow` | yes | The list of steps |
+| `workload` | | Input defaults; a request payload overrides them |
+| `keychain` | | Credential declarations: `name` plus provider fields |
+| `workbook` | | Named reusable tools, referenced with `tool: {kind: workbook, name: ...}` |
+| `vars` | | Parsed, but nothing on the server reads it |
 
-Tool kinds are implementation-defined and extensible. Common kinds include:
-`http`, `postgres`, `duckdb`, `python`, `secrets`, `playbook`, `workbook`, `noop`, `script`.
+There is **no** `executor:` key in the server grammar. The local runtime (CLI) accepts
+an `executor:` block for its own capability checks; the server ignores it.
 
-### Template Namespaces
+## Steps
 
-Access data in templates using these namespaces:
+A step is one named unit that runs a tool and then says where to go next
+(`Step` in `orchestrate-core/src/playbook.rs`):
+
+| Key | Required | What it is |
+|---|---|---|
+| `step` | yes | The name. Unique in the playbook; `next` targets refer to it |
+| `tool` | yes (server) | One tool (`{kind: ..., ...}`) or an ordered list of tools |
+| `desc` | | A description |
+| `when` | | Enable guard, checked when an arc is about to dispatch the step |
+| `next` | | Where control goes after the step completes |
+| `loop` | | Run the step once per item of a collection |
+| `set` | | Values written into the execution context when the step completes |
+| `args` | | Input arguments merged into the step's dispatch context |
+| `spec` | | `next_mode`, `timeout`, `on_error` (see the warning below) |
+| `vars` | | Parsed; nothing on the server reads it (the local runtime does) |
+
+The server's validator (`validate_playbook`, `src/playbook/parser.rs`) also requires:
+
+- **one step named `start`**: every execution begins there, wherever it sits in the list;
+- unique step names, and every `next` target must exist;
+- **no `case:` blocks**: they are refused with a message pointing to `step.when` and
+  `next[].when`;
+- every `tool.kind` must be a known kind. A gated kind (`mcp`, `agent`) is refused unless
+  its server flag is on, and the error names the flag (`validate_tool_kinds`,
+  `src/services/catalog.rs`).
+
+There is no special `end` step. A step with no `next` ends its branch.
+
+## Tool kinds
+
+The kinds the parser accepts are listed, with their gates, in
+[Generated: Tool kinds](./generated/tool-kinds). Enabled by default: `artifact`,
+`container`, `duckdb`, `ducklake`, `gateway`, `gcs`, `http`, `iterator`, `nats`, `noop`,
+`playbook`, `playbooks`, `postgres`, `python`, `rhai`, `script`, `secrets`, `shell`,
+`snowflake`, `snowflake_transfer`, `subscription`, `task_sequence`, `transfer`, `wasm`
+and `workbook`. `mcp` needs `NOETL_TOOL_KIND_MCP=true`; `agent` needs
+`NOETL_TOOL_KIND_AGENT=true` on the server and `NOETL_WORKER_AGENT_TOOL=true` on the worker.
+
+## `next`: four forms
+
+`NextSpec` accepts four shapes, tried in this order:
+
+| Form | Example | What the server takes |
+|---|---|---|
+| a step name | `next: report` | always that step |
+| a list of names | `next: [a, b]` | all of them, in parallel |
+| a list of targets | `next: [{step: a, when: ...}, {step: b}]` | by mode, **exclusive** by default |
+| a router | `next: {spec: {mode: inclusive}, arcs: [{step: a, when: ..., set: {...}}]}` | by mode, **exclusive** by default |
+
+- **exclusive** takes the first target whose `when` is true or absent; **inclusive** takes
+  every one. A router reads its mode from `next.spec.mode`; a list of targets reads it from
+  the step's `spec.next_mode`. Any value other than `inclusive` means exclusive.
+- A target may carry `args` (merged as-is); a router arc may carry `set` (rendered).
+
+:::note[On the local runtime]
+At CLI v6.4.x the forms "a step name" and "a list of names" are ignored locally and the run
+stops after the step. Use targets or a router for playbooks that must also run locally.
+:::
+
+## Conditions and the names templates can see
+
+The server renders templates with minijinja (Jinja2 syntax). An undefined name renders
+as an empty string, so a guard on a misspelt name is **false**. A rendered value counts
+as false when it is empty or one of `false`, `0`, `no`, `none`, `null`, `off`, `{}`, `[]`
+(`evaluate_condition`, `orchestrate-core/src/template.rs`).
+
+| Name | Where | What it is |
+|---|---|---|
+| `workload.<key>`, or plain `<key>` | everywhere | the merged workload |
+| `<step>.<field>`, `<step>.data.<field>` | everywhere | a completed step's result data |
+| `steps.<step>` | everywhere | a completed step's full result envelope |
+| `<key>`, `ctx.<key>` | everywhere | values written by `set:` |
+| `output.<field>` | a step's `set:` and its `next` arcs | that step's result |
+| `iter.<iterator>`, `<iterator>`, `_index`, `_total` | inside a `loop` body | the current item |
+| `event.name` | the `next` arcs of a **loop** step only | always `loop.done` |
+| `keychain.<alias>.<field>` | rendered on the worker | a credential field |
+| `execution_id`, `path`, `version` | everywhere | the execution's identity |
+
+Arc guards are evaluated after the step completes, so they route on its result:
 
 ```yaml
-# Immutable workload inputs
-"{{ workload.api_url }}"
-
-# Resolved credentials (read-only)
-"{{ keychain.openai_token }}"
-
-# Execution-scoped context (cross-step)
-"{{ ctx.customer_id }}"
-
-# Iteration-scoped context (inside loops)
-"{{ iter.endpoint }}"
-
-# Token payload / arc inscription
-"{{ args.page_size }}"
-
-# Pipeline locals (inside a step pipeline)
-"{{ _prev }}"
-"{{ _task }}"
-
-# Outcome envelope (inside task policy evaluation)
-"{{ outcome.status }}"
-
-# Boundary event (inside routing evaluation)
-"{{ event.name }}"
+- step: check
+  tool:
+    kind: http
+    method: GET
+    url: "{{ workload.api_url }}/jobs/{{ workload.job_id }}"
+  next:
+    spec: { mode: exclusive }
+    arcs:
+      - step: done
+        when: "{{ output.data.state == 'finished' }}"
+      - step: wait_and_retry
 ```
 
-### Step Routing 
+An `http` result is `{status_code, headers, data, body}`, with the parsed response under
+`data` (`build_response_data`, `tools/src/tools/http.rs`), so a response field is
+`output.data.<field>`. A `rhai` result is the value the script returns.
 
-Routing is expressed as Petri-net arcs on `step.next`:
+There is no `step.done` or `step.failed` event to route on. A step whose command fails
+does **not** follow its `next` arcs: the execution ends `FAILED` once nothing else is
+running (`orchestrator.rs`).
+
+## Passing values between steps
+
+Use `set:` on the server. Its keys may carry a `ctx.`, `iter.` or `step.` prefix, which is
+stripped, and the values are persisted as a `ctx.updated` event:
 
 ```yaml
-next:
-  spec: { mode: exclusive }
-  arcs:
-    - step: success_handler
-      when: "{{ event.name == 'step.done' }}"
-    - step: error_handler
-      when: "{{ event.name == 'step.failed' }}"
+- step: start
+  tool: { kind: rhai, code: "#{ total: 42 }" }
+  set:
+    ctx.total: "{{ output.total }}"
+  next: [{ step: report }]
+- step: report
+  tool: { kind: rhai, code: "\"total is {{ total }}\"" }
 ```
 
-## See Also
+Step `vars:` and root `vars:` are parsed and ignored by the server. The local runtime does
+the opposite: it honours step `vars:` and ignores `set:`. No single mechanism works on both
+today.
+
+## Loops
+
+```yaml
+- step: fetch_each
+  loop:
+    in: "{{ workload.ids }}"
+    iterator: id
+    spec:
+      mode: parallel        # sequential (default) | parallel | cursor
+  tool:
+    kind: http
+    method: GET
+    url: "{{ workload.api_url }}/items/{{ iter.id }}"
+  next:
+    - step: summarize
+      when: "{{ event.name == 'loop.done' }}"
+```
+
+- `mode` goes under `loop.spec`. A `mode:` written directly under `loop:` is ignored and the
+  loop runs sequentially.
+- `parallel` dispatches every item at once. `loop.spec.max_in_flight` is parsed but **nothing
+  reads it**, so it does not throttle anything.
+- The step's result is the list of iteration results, in completion order.
+- `cursor` mode replaces `in:` with a `cursor.claim` query that leases rows until it returns
+  none; `spec.frame` sizes each claim.
+- The local runtime ignores `loop:` and runs the step once.
+
+## Ordered tool lists, and the retry that works
+
+A `tool:` list runs its items in order on **one worker, as one command** of kind
+`task_sequence`. Label each item with `name:` (flat) or a one-key map (nested). Later items
+read earlier results by label (`{{ fetch.data.value }}`). An item may carry `args`/`input`,
+`set` (rendered with `output`) and `spec.policy.rules`:
+
+```yaml
+tool:
+  - name: call_api
+    kind: http
+    method: GET
+    url: "{{ workload.api_url }}/report"
+    spec:
+      policy:
+        rules:
+          - when: "{{ output.status == 'error' and _attempt < 3 }}"
+            then: { do: retry, delay: 2, backoff: exponential }
+          - when: "{{ output.status == 'error' }}"
+            then: { do: fail }
+          - else:
+              then: { do: continue, set: { report_ok: true } }
+```
+
+- `do` is `continue`, `retry`, `jump` (with `to: <label>`), `break` or `fail`; an unknown
+  or missing `do` means `continue`.
+- `retry` defaults to 3 attempts, `backoff: none` and a 1-second delay.
+- A rule sees `output` (`status`, `data`, `error`) and `_attempt`. There is no `outcome`
+  and no `_prev`.
+- A rule's `then.set` writes values forward. `set_ctx` and `set_iter` do not exist.
+
+Source: `tools/src/tools/task_sequence.rs` (noetl/tools v4.7.3). The local runtime cannot
+parse a tool list.
+
+:::warning[Parsed but not applied]
+`spec.on_error`, `spec.timeout`, `tool.eval` and the tool library's `retry` setting are
+accepted by the parser and have **no reader** in the server, worker or tools. A failed step
+fails. Use `spec.policy.rules` in a tool list, or a back-edge with a counter, to retry.
+:::
+
+## See also
 
 - [Playbook Structure](./playbook_structure)
-- [Pagination](./pagination)
+- [Generated: Grammar](./generated/grammar) and [Tool kinds](./generated/tool-kinds)
 - [Tools Reference](/docs/reference/tools)
+- The NoETL Book: [Anatomy of a Playbook](https://book.noetl.dev/ch04-00-anatomy-of-a-playbook.html),
+  [Control Flow](https://book.noetl.dev/ch06-00-control-flow.html)
