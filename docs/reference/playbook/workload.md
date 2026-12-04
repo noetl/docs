@@ -1,36 +1,31 @@
 # Workload (inputs)
 
-Top-level input values for a run. Treated as read-only during execution.
+`workload:` holds the input values for a run.
 
-What it is
-- A YAML mapping of scalars/lists/maps
-- Available everywhere via `{{ workload.* }}`
+- It is a YAML mapping; its structure is up to you.
+- When an execution starts, the server merges the request's payload over it, key by key
+  at the top level: a key in the request replaces the whole value of that key
+  (`server/src/handlers/execute.rs`, v3.165.5).
+- Templates read it as `{{ workload.key }}`. Each key is also available by its bare
+  name, as `{{ key }}`.
+- It does not change during the run. Values a run produces go in `ctx` through `set:`.
 
-Required keys
-- None beyond `workload:` itself; structure is user-defined
+## Tips
 
-Common patterns
-- Static constants (e.g., base URLs, thresholds)
-- Lists to iterate over (e.g., cities, users)
-- Secrets by reference via header auth (use auth blocks; do not inline secrets here)
+- Use defaults for optional values: `{{ workload.maybe | default('N/A') }}`.
+- Keep it small; fetch large data in a step (http, postgres, duckdb).
+- Keep types as you mean them (numbers as numbers).
+- Do not put secrets here. Use `auth: <credential>` on a tool, or a `keychain:` entry.
 
-Rules and tips
-- Reference with `{{ workload.key }}` and `{{ workload.list }}`
-- For missing values, use defaults: `{{ workload.maybe | default('N/A') }}`
-- Avoid huge blobs; prefer fetching data in steps (http, postgres, duckdb)
-- Keep types consistent (e.g., numbers as numbers, not strings)
+## Example
 
-Examples (fragments)
-- Static plus collection
+```yaml
+workload:
+  message: "HTTP to PG demo"
+  base_url: "https://api.open-meteo.com/v1"
+  gcs_bucket: noetl-demo-19700101
+  cities:
+    - { name: London, lat: 51.51, lon: -0.13 }
+    - { name: Paris,  lat: 48.85, lon:  2.35 }
+    - { name: Berlin, lat: 52.52, lon: 13.41 }
 ```
-  workload:
-    message: "HTTP to PG demo"
-    base_url: "https://api.open-meteo.com/v1"
-    cities:
-      - { name: London, lat: 51.51, lon: -0.13 }
-      - { name: Paris,  lat: 48.85, lon:  2.35 }
-      - { name: Berlin, lat: 52.52, lon: 13.41 }
-```
-- Cloud scope for storage
-  workload:
-    gcs_bucket: noetl-demo-19700101

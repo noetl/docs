@@ -1,133 +1,102 @@
 ---
 sidebar_position: 1
-title: HTTP Tool 
-description: Make HTTP requests as pipeline tasks with policy-driven retry/pagination 
+title: HTTP Tool
+description: Fields, result shape, auth and retry for kind http, as the worker runs it today
 ---
 
-# HTTP Tool 
+# HTTP Tool
 
-The HTTP tool executes HTTP requests inside a standard step pipeline (`step.tool`).
+`kind: http` sends one HTTP request. Source: `noetl-tools/src/tools/http.rs` (4.7.1, the
+version noetl/worker v6.19.2 pins).
 
-Standard reminders:
-- Use `when` in policies/arcs (no legacy `eval`/`expr`, no `case`).
-- Handle retry/pagination via `task.spec.policy.rules` (`do: retry|jump|break|fail|continue`).
-- Prefer reference-first results for large payloads.
-
----
-
-## Basic usage
+## Example
 
 ```yaml
-- step: fetch_data
+- step: fetch_user
   tool:
-    - call:
+    kind: http
+    method: GET
+    url: "{{ workload.api_url }}/users/{{ workload.user_id }}"
+    headers:
+      Accept: application/json
+    params:
+      expand: profile
+    timeout_seconds: 15
+  set:
+    ctx.email: "{{ output.data.email }}"
+  next:
+    arcs:
+      - step: end
+```
+
+## Fields
+
+| Field | Type | Default | Meaning |
+|---|---|---|---|
+| `url` | string | required | Request URL. `endpoint` is not read. |
+| `method` | string | `GET` | `GET`, `POST`, `PUT`, `PATCH`, `DELETE`, `HEAD` or `OPTIONS`, in capitals. |
+| `headers` | map | `{}` | Request headers. Non-string values are turned into strings. |
+| `params` | map | `{}` | Query string parameters. Non-string values are turned into strings. |
+| `json` | any | none | JSON body. |
+| `form` | map | none | Form-encoded body. |
+| `body` | any | none | Raw body. Used only when `json` and `form` are absent. |
+| `timeout_seconds` | integer | 30 | Request timeout. |
+| `follow_redirects` | boolean | `true` | Follow redirects. |
+| `response_type` | string | `json` | `json`, `text` or `binary`. |
+| `auth` | string or map | none | A credential alias, or a map with `type` (`bearer`, `basic`, `api_key` or `gcp_adc`) and `credential: <alias>`. |
+
+The tool has no `retry`, `payload` or `endpoint` field, and keys it does not know are
+ignored.
+
+## Result
+
+```json
+{ "status_code": 200, "headers": { "...": "..." }, "data": { "...": "parsed body" }, "body": { "...": "same as data" } }
+```
+
+- In `set:` and `next.arcs[].when` on the same step: `{{ output.data.<field> }}`,
+  `{{ output.status_code }}`.
+- In a later step: `{{ fetch_user.data.<field> }}`.
+- A status outside 200–299 makes the call an error (`HTTP <code> response`), and the step
+  fails unless a policy handles it.
+
+## Retry
+
+Retry is a policy, and policies run only in a tool list. Inside a policy, `output.data`
+is the whole result above, so the status code is `output.data.status_code`:
+
+```yaml
+- step: fetch_report
+  tool:
+    - get:
         kind: http
         method: GET
-        url: "https://api.example.com/data"
-        headers:
-          Content-Type: application/json
+        url: "{{ workload.api_url }}/report"
         spec:
-          timeout: { connect: 5, read: 15 }
           policy:
             rules:
-              - when: "{{ outcome.status == 'error' and outcome.http.status in [429,500,502,503,504] }}"
-                then: { do: retry, attempts: 5, backoff: exponential, delay: 2.0 }
-              - when: "{{ outcome.status == 'error' }}"
+              - when: "{{ output.status == 'error' and output.data.status_code in [429, 500, 502, 503, 504] }}"
+                then: { do: retry, attempts: 5, backoff: exponential, delay: 2 }
+              - when: "{{ output.status == 'error' }}"
                 then: { do: fail }
               - else:
-                  then: { do: break }
+                  then: { do: continue, set: { ctx.report_id: "{{ output.data.data.id }}" } }
+  next:
+    arcs:
+      - step: end
 ```
 
----
+## Auth
 
-## Common fields
+- `auth: my_token` with a `bearer` credential sends `Authorization: Bearer <token>`.
+- `api_key` and `basic` credentials work the same way.
+- `auth: { type: gcp_adc }` uses Google application default credentials.
+- `Authorization: "Bearer {{ keychain.example_api.api_key }}"` works when the playbook
+  declares that keychain entry.
 
-| Field | Type | Meaning |
-|---|---|---|
-| `method` | string | HTTP method (GET/POST/PUT/PATCH/DELETE) |
-| `url` | string | Request URL (Jinja2 templating allowed) |
-| `headers` | mapping | Request headers |
-| `params` | mapping | Query parameters |
-| `body` / `payload` | mapping/string | Request body (implementation-defined; JSON by default in many runtimes) |
-| `auth` | string | Credential reference name (resolved by runtime/keychain) |
-| `spec.timeout` | mapping | Connection/read timeouts (implementation-defined) |
-| `spec.policy.rules` | list | Task outcome handling (retry/jump/break/fail/continue) |
-| `spec.result` | mapping | Reference-first output policy (ResultRef) |
+See [Tools overview](/docs/reference/tools/#credentials).
 
-> standard field name is `url`. Some runtimes may accept `endpoint` as a legacy alias, but docs and standard examples use `url`.
+## Pagination
 
----
-
-## Authentication
-
-Two common patterns:
-
-### 1) Credential reference (`auth`)
-
-```yaml
-- call_api:
-    kind: http
-    auth: openai_token
-    method: GET
-    url: "https://api.example.com/private"
-```
-
-### 2) Header templating (read-only `keychain.*`)
-
-```yaml
-- call_api:
-    kind: http
-    method: GET
-    url: "https://api.example.com/private"
-    headers:
-      Authorization: "Bearer {{ keychain.openai_token }}"
-```
-
-If you template secret bytes into headers, ensure inputs are redacted in logs/events.
-
-See `documentation/docs/reference/auth_and_keychain_reference.md`.
-
----
-
-## Outcome envelope
-
-The HTTP task produces a final `outcome`:
-- `outcome.status`: `"ok"` or `"error"`
-- `outcome.http.status`: HTTP status code (when available)
-- `outcome.http.headers`: response headers (when available)
-- `outcome.result`: response body (small inline payload or reference)
-
-Many runtimes wrap response bodies as:
-- `outcome.result.data` = parsed JSON body
-
-Align your templates/policies to the wrapper used by your HTTP executor.
-
----
-
-## Pagination (Standard)
-
-current DSL pagination is a streaming pipeline pattern using `jump`/`break` and `iter.*` state.
-See:
-- `documentation/docs/reference/pagination_v2.md`
-- `documentation/docs/reference/dsl/pagination.md`
-
----
-
-## Reference-first results (recommended)
-
-For large bodies, configure `spec.result` to externalize payloads and extract small fields:
-
-```yaml
-- fetch_page:
-    kind: http
-    method: GET
-    url: "{{ workload.api_url }}/items"
-    spec:
-      result:
-        store: { kind: auto, scope: execution, ttl: "1h", compression: gzip }
-        select:
-          - path: "$.paging.hasMore"
-            as: has_more
-```
-
-See `documentation/docs/reference/result_storage.md`.
+There is no `loop.pagination` block. Page through an API with a tool list and
+`do: jump`. See [Pagination patterns](/docs/examples/pagination/pagination-patterns).

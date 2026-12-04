@@ -1,8 +1,10 @@
-# Snowflake ↔ Postgres transfer (implementation notes) — current DSL
+# Snowflake ↔ Postgres transfer (implementation notes)
 
-Prefer the standard tools pages for up-to-date shapes and examples.
+`kind: snowflake_transfer` is accepted by the server but no worker runs it (`Tool not
+found: snowflake_transfer`). Use `kind: transfer` with `source.type: snowflake` and
+`target.type: postgres`, or the reverse.
 
 ## See also
-- Transfer tool: `documentation/docs/reference/tools/transfer.md`
-- Snowflake tool: `documentation/docs/reference/tools/snowflake.md`
-- Postgres tool: `documentation/docs/reference/tools/postgres.md`
+- [Transfer tool](/docs/reference/tools/transfer)
+- [Snowflake tool](/docs/reference/tools/snowflake)
+- [Postgres tool](/docs/reference/tools/postgres)

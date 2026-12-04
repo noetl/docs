@@ -17,9 +17,7 @@ The Snowflake tool provides native SQL execution against Snowflake, supporting:
 ```yaml
 tool:
   kind: snowflake
-  account: "myaccount.us-east-1"
-  user: "{{ secrets.SNOWFLAKE_USER }}"
-  password: "{{ secrets.SNOWFLAKE_PASSWORD }}"
+  auth: sf_main          # credential alias of type snowflake: sf_account, sf_user, sf_password, ...
   warehouse: "COMPUTE_WH"
   database: "MY_DATABASE"
   schema: "PUBLIC"
@@ -43,6 +41,11 @@ tool:
 
 *One of `command`, `commands`, or `command_b64` is required.
 
+`auth: <alias>` fills `account`, `user`, `password` (or `private_key`), `warehouse`,
+`database`, `schema` and `role` from a credential of type `snowflake`; a field set on the
+tool wins. Key-pair auth uses `private_key` (and `private_key_passphrase`) instead of
+`password`. `{{ secrets.* }}` is not a template variable.
+
 ## Examples
 
 ### Single Query
@@ -52,9 +55,7 @@ workflow:
   - step: query_users
     tool:
       kind: snowflake
-      account: "{{ vars.SNOWFLAKE_ACCOUNT }}"
-      user: "{{ secrets.SNOWFLAKE_USER }}"
-      password: "{{ secrets.SNOWFLAKE_PASSWORD }}"
+      auth: sf_main
       warehouse: "ANALYTICS_WH"
       database: "PRODUCTION"
       schema: "PUBLIC"
@@ -76,9 +77,7 @@ workflow:
   - step: setup_and_query
     tool:
       kind: snowflake
-      account: "{{ vars.SNOWFLAKE_ACCOUNT }}"
-      user: "{{ secrets.SNOWFLAKE_USER }}"
-      password: "{{ secrets.SNOWFLAKE_PASSWORD }}"
+      auth: sf_main
       warehouse: "ETL_WH"
       database: "STAGING"
       commands:
@@ -96,9 +95,7 @@ workflow:
   - step: complex_query
     tool:
       kind: snowflake
-      account: "{{ vars.SNOWFLAKE_ACCOUNT }}"
-      user: "{{ secrets.SNOWFLAKE_USER }}"
-      password: "{{ secrets.SNOWFLAKE_PASSWORD }}"
+      auth: sf_main
       warehouse: "COMPUTE_WH"
       # Base64 encoded: "SELECT * FROM table; SELECT COUNT(*) FROM table"
       command_b64: "U0VMRUNUICogRlJPTSB0YWJsZTsgU0VMRUNUIENPVU5UKCopIEZST00gdGFibGU="
@@ -113,7 +110,7 @@ workflow:
       kind: snowflake
       account: "myaccount"
       user: "admin_user"
-      password: "{{ secrets.ADMIN_PASSWORD }}"
+      auth: sf_admin
       warehouse: "ADMIN_WH"
       database: "ADMIN_DB"
       schema: "METADATA"

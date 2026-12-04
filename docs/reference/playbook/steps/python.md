@@ -1,25 +1,23 @@
-# Python in steps — current DSL
+# Python in steps
 
-current DSL has no `tool: python` step type. Use a Python **tool task** (`kind: python`) inside `step.tool`.
+Use `kind: python` in `step.tool`:
 
 ```yaml
 - step: transform
   tool:
-    - run:
-        kind: python
-        args:
-          items: "{{ workload.items }}"
-        code: |
-          result = {"count": len(items)}
-        spec:
-          policy:
-            rules:
-              - when: "{{ outcome.status == 'error' }}"
-                then: { do: fail }
-              - else:
-                  then: { do: break }
+    kind: python
+    input:
+      items: "{{ workload.items }}"
+    code: |
+      result = {"count": len(items)}
+  next:
+    arcs:
+      - step: end
 ```
 
+The result is readable in later steps as `{{ transform.count }}`. To retry on an error,
+use a one-item tool list with `spec.policy.rules`.
+
 ## See also
-- standard Python tool: `documentation/docs/reference/tools/python.md`
-- Script loading / script jobs: `documentation/docs/reference/script_execution_v2.md`
+- [Python tool](/docs/reference/tools/python)
+- [Script execution](/docs/reference/script_execution)

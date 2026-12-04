@@ -8,13 +8,18 @@ Run inline Python code inside a playbook step.
 - step: transform
   tool:
     kind: python
-    args:
+    input:
       value: "{{ workload.input }}"
     code: |
       result = {"value": value, "status": "ok"}
+  next:
+    arcs:
+      - step: end
 ```
 
 ## Notes
 
-- Code runs without a `def main()` wrapper.
-- Use `args` to inject values into the script scope.
+- Each key of `input` (or `args`) becomes a global variable in the script.
+- Set `result`, or define `main(...)` and return a value; either becomes the step result.
+- `libs` is not read; packages must already be in the worker image.
+- Full field list: [Python tool reference](/docs/reference/tools/python).

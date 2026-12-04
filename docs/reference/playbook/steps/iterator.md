@@ -1,12 +1,31 @@
-# Loops/iteration in steps — current DSL
+# Loops in steps
 
-current DSL expresses iteration as a **step modifier**, not a step type:
+Iteration is a step modifier, `loop:`, not a step type:
 
-- `step.loop` defines fan-out (`in` + `iterator` + `loop.spec`)
-- iteration-local state lives under `iter.*`
-- streaming/pagination uses task policy (`do: jump` / `do: break`)
+```yaml
+- step: per_city
+  loop:
+    in: "{{ workload.cities }}"
+    iterator: city
+    spec:
+      mode: parallel
+  tool:
+    kind: http
+    method: GET
+    url: "{{ workload.base_url }}/weather"
+    params:
+      lat: "{{ iter.city.lat }}"
+      lon: "{{ iter.city.lon }}"
+  next:
+    arcs:
+      - step: summarize
+        when: "{{ event.name == 'loop.done' }}"
+```
+
+- The current item is `{{ iter.<iterator> }}` (here `iter.city`); `iter._index` and
+  `iter._total` are also set.
+- `loop.spec.mode` is `sequential` (default), `parallel` or `cursor`.
+- Route on `event.name == 'loop.done'` to continue after the last item.
 
 ## See also
-- Loop iteration guide: `documentation/docs/reference/iterator_v3.md`
-- Pagination pattern: `documentation/docs/reference/pagination_v2.md`
-- Step spec: `documentation/docs/reference/dsl/step_spec.md`
+- [DSL reference](/docs/reference/dsl/)

@@ -1,6 +1,6 @@
 # DuckDB Tool
 
-Run DuckDB queries for local analytics or lightweight ETL.
+Run DuckDB SQL on the worker for local analytics or light ETL.
 
 ## Basic Usage
 
@@ -8,12 +8,18 @@ Run DuckDB queries for local analytics or lightweight ETL.
 - step: duckdb_query
   tool:
     kind: duckdb
-    database: ":memory:"
-    commands: |
-      SELECT 1;
+    query: |
+      CREATE TABLE t AS SELECT * FROM range(3) r(n);
+      SELECT sum(n) AS total FROM t;
+  next:
+    arcs:
+      - step: end
 ```
 
 ## Notes
 
-- Use `database` to point to a file or `:memory:`.
-- The `commands` block supports multiple statements.
+- The SQL goes in `query` (or `command`). Several statements are allowed; the last one
+  gives the result.
+- `db_path` points at a database file. Without it the database is in memory and is gone
+  when the step ends.
+- Full field list: [DuckDB tool reference](/docs/reference/tools/duckdb).

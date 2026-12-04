@@ -164,7 +164,7 @@ workflow:
         install_dependencies:
           - requests
         env:
-          API_KEY: "{{ secrets.EXTERNAL_API_KEY }}"
+          API_KEY: "{{ keychain.external_api.api_key }}"  # keychain entry declared in the playbook
           API_URL: "https://api.example.com"
         timeout: 120
 ```

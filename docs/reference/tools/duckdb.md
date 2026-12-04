@@ -1,58 +1,45 @@
 ---
-sidebar_position: 4
-title: DuckDB Tool 
-description: Execute DuckDB SQL as pipeline tasks with unified auth and reference-first results 
+sidebar_position: 3
+title: DuckDB Tool
+description: Fields and result shape for kind duckdb, as the worker runs it today
 ---
 
-# DuckDB Tool 
+# DuckDB Tool
 
-The DuckDB tool executes SQL inside a standard step pipeline (`step.tool`).
+`kind: duckdb` runs SQL in DuckDB on the worker. Source: `noetl-tools/src/tools/duckdb.rs`
+(4.7.1). The shipped worker image is built with DuckDB (`duckdb-integration` feature); a
+worker built without it has a stub that fails the step.
 
-Standard reminders:
-- Use `task.spec.policy.rules` for retry/fail/jump/break (no legacy `eval/expr`).
-- Use unified auth (when needed) for cloud URIs and DB attachments.
-- Prefer reference-first results for large outputs.
-
----
-
-## Basic usage
+## Example
 
 ```yaml
-- step: analyze
+- step: summarize
   tool:
-    - q:
-        kind: duckdb
-        command: "SELECT 1 AS ok"
-        spec:
-          policy:
-            rules:
-              - when: "{{ outcome.status == 'error' }}"
-                then: { do: fail }
-              - else:
-                  then: { do: break }
+    kind: duckdb
+    query: |
+      CREATE TABLE t AS SELECT * FROM range(10) r(n);
+      SELECT count(*) AS n FROM t;
+  next:
+    arcs:
+      - step: end
 ```
 
----
+## Fields
 
-## Command sources (supported aliases)
+| Field | Type | Default | Meaning |
+|---|---|---|---|
+| `query` (or `command`) | string | required | SQL. Several statements are allowed. |
+| `params` | list | `[]` | Positional parameters. |
+| `db_path` | string | in-memory | Database file. |
+| `as_objects` | boolean | `true` | Rows as objects or as arrays. |
 
-DuckDB accepts SQL via:
-- `command` / `commands` / `query` / `queries` / `cmd` / `cmds`
-- base64: `command_b64` / `commands_b64` / `query_b64`
-- external script descriptor: `script: { uri, source: { type, ... } }`
+`commands`, `queries`, `cmds`, `*_b64`, `database`, `script` and `auth` are not read.
+Attach or load extensions with SQL in `query` (for example `INSTALL httpfs; LOAD httpfs;`).
 
-See `documentation/docs/reference/script_execution_v2.md` for `script` descriptor shape.
+## Result
 
----
+A last statement that returns rows gives `{columns, rows, row_count}`. Any other statement
+gives `{affected_rows}`.
 
-## Cloud storage and attachments (overview)
-
-If your SQL touches `gs://...` or `s3://...` URIs (e.g. `read_parquet('gs://bucket/...')`), configure credentials via `auth` (unified auth mapping; runtime-defined).
-
-For large exports, consider writing Parquet/CSV directly to object storage and returning only a reference.
-
----
-
-## See also
-- Result storage (reference-first): `documentation/docs/reference/result_storage.md`
-- Unified auth / keychain: `documentation/docs/reference/auth_and_keychain_reference.md`
+Retry works as for other tools: put the call in a tool list with `spec.policy.rules`.
+See the [Tools overview](/docs/reference/tools/#policy-rules).

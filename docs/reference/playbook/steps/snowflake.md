@@ -1,6 +1,7 @@
-# Snowflake in steps — current DSL
+# Snowflake in steps
 
-current DSL has no `tool: snowflake` step type. Use a Snowflake **tool task** (`kind: snowflake`) inside `step.tool`.
+Use `kind: snowflake` in `step.tool`, with `auth: <snowflake credential>` and the SQL in
+`command`, `commands` or `command_b64`.
 
 ## See also
-- Snowflake tool: `documentation/docs/reference/tools/snowflake.md`
+- [Snowflake tool](/docs/reference/tools/snowflake)

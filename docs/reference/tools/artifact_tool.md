@@ -1,94 +1,36 @@
 ---
 sidebar_position: 5
-title: Artifact Tool 
-description: Load/store externally stored results referenced by ResultRef/TempRef 
+title: Artifact Tool
+description: Load a stored step result by its reference with kind artifact
 ---
 
-# Artifact Tool 
+# Artifact Tool
 
-The `artifact` tool loads (and optionally stores) externally stored results referenced by **ResultRef/TempRef**.
+`kind: artifact` loads a stored result by its reference. It is a thin wrapper over the
+worker's result-fetch tool. Source: `noetl-tools/src/tools/artifact.rs` (4.7.1).
 
-Use it when a prior step/task externalized a large output and you need the full body in a downstream step.
-
-Standard reminders:
-- Prefer **reference-first** results for large payloads.
-- Keep secrets out of event logs and out of `ctx`/`iter`.
-- Handle control flow via `task.spec.policy.rules` and server routing via `step.next.arcs[]`.
-
----
-
-## Basic usage (load)
+## Example
 
 ```yaml
-- step: load_large_output
+- step: load_full_result
   tool:
-    - load:
-        kind: artifact
-        action: get
-        result_ref: "{{ ctx.some_result_ref }}"
-        spec:
-          policy:
-            rules:
-              - when: "{{ outcome.status == 'error' }}"
-                then: { do: fail }
-              - else:
-                  then: { do: break }
-```
-
-You can also load directly by `uri`:
-
-```yaml
-- load:
     kind: artifact
     action: get
-    uri: "gs://my-bucket/results/run-123/output.json.gz"
-    credential: gcp_service_account
+    input:
+      result_ref: "{{ ctx.big_result_ref }}"
+  next:
+    arcs:
+      - step: end
 ```
 
----
+## Fields
 
-## Actions
+| Field | Meaning |
+|---|---|
+| `action` | `get` (the default). `put` fails with a configuration error. |
+| `input.result_ref` (or `args.result_ref`) | The reference to load. Required. It must be under `input`; a top-level `result_ref` or `uri` is not read. |
+| `prefer` | Backend order. By default Arrow Flight first, then HTTP. |
+| `flight_endpoint`, `bearer_token`, `tls_ca_path`, `client_cert_path`, `client_key_path` | Connection settings for the fetch. |
 
-### `action: get`
-
-Inputs (one of):
-- `result_ref` (string or ResultRef/TempRef object)
-- `uri` (string)
-
-Optional:
-- `credential` (string) for cloud URIs (S3/GCS)
-
-Common URI schemes:
-- `noetl://...` (ResultStore)
-- `nats-kv://...`
-- `nats-obj://...`
-- `s3://...`
-- `gs://...`
-- `eventlog://...`
-- `file://...` (or plain paths)
-
-Outputs (tool result; wrapper depends on runtime):
-- `data` (parsed JSON when possible, otherwise string)
-- `uri`
-- `size_bytes`
-- `compressed`
-
-### `action: put` (optional)
-
-Store `data` to a target `uri` and return metadata:
-
-```yaml
-- store:
-    kind: artifact
-    action: put
-    uri: "gs://my-bucket/exports/report.json.gz"
-    credential: gcp_service_account
-    compress: true
-    data: "{{ ctx.report }}"
-```
-
----
-
-## See also
-- Result storage model: `documentation/docs/reference/result_storage.md`
-- ResultRef / TempRef: `documentation/docs/reference/tempref_storage.md`
+There is no `action: put`: a step's result is stored by the worker when the step finishes,
+so a playbook stores something by returning it from a step.
