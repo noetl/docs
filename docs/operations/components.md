@@ -80,6 +80,7 @@ Legend:
   - API at http://localhost:8082
   - Metrics endpoint scraped by VictoriaMetrics
   - Logs shipped to VictoriaLogs via Vector agents
+- Benchmarks: [server results by release](https://github.com/noetl/benchmarks/tree/main/components/server)
 
 ### 3. NoETL Workers
 - Purpose: Execute tasks; report status and metrics.
@@ -89,6 +90,7 @@ Legend:
 - Emits:
   - Metrics scraped by VictoriaMetrics
   - Logs shipped to VictoriaLogs
+- Benchmarks: [worker results by release](https://github.com/noetl/benchmarks/tree/main/components/worker)
 
 ### 4. EHDB feed (command bus)
 - Purpose: Task distribution — command notifications carrying a pointer, not the payload.
@@ -98,6 +100,7 @@ Legend:
   - NoETL Server (publishes)
   - NoETL Workers (claim + acknowledge per shard)
 - Replaced NATS JetStream in this role; see [Architecture](/docs/getting-started/architecture).
+- Benchmarks: [ehdb results by release](https://github.com/noetl/benchmarks/tree/main/components/ehdb), including HDB throughput and latency.
 
 ### 4b. NATS JetStream
 - Purpose: **No longer an internal transport.** It remains deployed by the local

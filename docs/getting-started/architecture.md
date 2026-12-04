@@ -29,6 +29,8 @@ Rust-based API gateway for external clients:
 - EHDB K/V for fast session lookups, served by the writer's KV face
 - Live updates stream from the EHDB event feed
 
+Benchmark and performance results for each release are in the [gateway benchmarks](https://github.com/noetl/benchmarks/tree/main/components/gateway).
+
 **Session Caching:** Gateway checks EHDB K/V for cached sessions before calling auth playbooks. On cache miss, playbooks validate from PostgreSQL and refresh the cache. Both gateway buckets — `sessions` and `requests` (the latter backing every SSE route) — moved from NATS K/V onto the EHDB KV face with the NATS removal.
 
 ### NoETL Control Plane
@@ -42,6 +44,8 @@ Central coordination service:
 - Reconstructs workflow state from the projected execution read-model, folded
   from EHDB's authoritative event log
 - Used by CLIs, UIs, and integrations
+
+Benchmark and performance results for each release are in the [server benchmarks](https://github.com/noetl/benchmarks/tree/main/components/server).
 
 ### Event Store and Projections
 
@@ -68,6 +72,8 @@ execution history:
   bounded, platform-only query surface. The server stays control-plane-only
   (it never opens EHDB's data-plane storage itself); raw per-tier reads are
   relayed to the worker's data-plane query port.
+
+Throughput, latency, and the other release measurements for HDB (ehdb) are in the [ehdb benchmarks](https://github.com/noetl/benchmarks/tree/main/components/ehdb).
 
 EHDB is designed to progressively absorb the platform roles currently split
 across PostgreSQL, NATS JetStream, and external object stores. It owns **four
@@ -134,6 +140,8 @@ log format, tools, grants, sessions and budgets in both:
 - **Standalone.** `ehgraph serve`, deployed as a `replicas: 1` StatefulSet.
   The `network` domain (qnetmon) runs this way.
 
+Throughput, latency, and the other release measurements for HGraph (ehgraph) are in the [ehgraph benchmarks](https://github.com/noetl/benchmarks/tree/main/components/ehgraph).
+
 ehgraph keeps its own append-only log and snapshots in its data directory. It
 does **not** store on EHDB; it only reuses EHDB's frame shape. Today each
 domain has one primary with a single writer. Read replicas and warm standby
@@ -199,6 +207,8 @@ Stateless background executors:
 - Report events back via Control Plane API
 - Scale horizontally with KEDA on EHDB feed lag (`ehdb_feed_subject_lag`)
 - Isolated execution environments
+
+Benchmark and performance results for each release are in the [worker benchmarks](https://github.com/noetl/benchmarks/tree/main/components/worker).
 
 Two pools run in production. The **`shared`** pool runs user playbooks. The
 **`system`** pool runs system playbooks and the orchestration drive, and is the
@@ -462,6 +472,7 @@ Configure worker pools for different resource types:
 
 ## See Also
 
+- [Benchmarks](/docs/benchmarks) - Published results by component and release version
 - [Deployment Modes](/docs/architecture/deployment_modes) - CLI, daemon and distributed, and how IaC state moves between them
 - [Design Philosophy](/docs/getting-started/design-philosophy) - Architectural principles
 - [Observability Services](/docs/reference/observability_services) - Monitoring stack
