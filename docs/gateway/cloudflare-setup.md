@@ -183,7 +183,7 @@ If CORS preflight (OPTIONS) requests fail after working initially:
 Ensure gateway allows Cloudflare-proxied requests. Current configuration:
 
 ```yaml
-# automation/helm/gateway/values.yaml
+# noetl/ops: automation/helm/gateway/values.yaml
 env:
   corsAllowedOrigins: "http://localhost:8080,http://localhost:8090,http://localhost:3000,https://gateway.mestumre.dev"
 ```

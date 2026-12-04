@@ -15,7 +15,7 @@ Complete guide for configuring Auth0 authentication with the NoETL Gateway.
 
 ## Overview
 
-The NoETL Gateway uses Auth0 for user authentication via the OAuth2/OIDC implicit flow, with NATS K/V providing fast session caching:
+The NoETL Gateway uses Auth0 for user authentication via the OAuth2/OIDC implicit flow, with an EHDB KV session cache in the gateway (checked against noetl/gateway v3.22.2):
 
 ### Authentication Flow
 
@@ -23,25 +23,27 @@ The NoETL Gateway uses Auth0 for user authentication via the OAuth2/OIDC implici
 2. Browser redirects to Auth0 Universal Login
 3. User authenticates (email/password, social, etc.)
 4. Auth0 redirects back with an ID token
-5. Gateway calls `auth0_login` playbook via NoETL
-6. Playbook validates token, creates user/session in PostgreSQL
-7. Playbook caches session in NATS K/V (`sessions` bucket)
+5. Gateway calls the `auth0_login` playbook via NoETL, or the server's `POST /api/auth/login`
+   fast path when `NOETL_AUTH_SYNC=true`
+6. The playbook validates the token and creates the user/session in PostgreSQL
+7. The gateway caches the session in EHDB KV (`sessions` bucket, via `NOETL_KV_ADDR`)
 8. User receives a session token for subsequent API calls
 
 ### Session Validation (Subsequent Requests)
 
 ```
-Gateway Request → Check NATS K/V → Cache Hit? → Use cached session (sub-ms)
-                                 → Cache Miss? → Call playbook → Refresh cache
+Gateway Request → Check KV cache → Hit?  → Use cached session
+                                 → Miss? → Validate → Gateway writes the cache
 ```
 
-1. Gateway checks NATS K/V for cached session (sub-millisecond lookup)
+1. Gateway checks the KV cache for the session
 2. **Cache hit:** Use cached session data immediately
-3. **Cache miss:** Call `auth0_validate_session` playbook
-4. Playbook validates from PostgreSQL (source of truth) and refreshes cache
+3. **Cache miss:** Run the `auth0_validate_session` playbook (default), or the server's
+   `POST /api/auth/session/validate` when `NOETL_AUTH_SYNC=true`
+4. The session is validated against PostgreSQL (the source of truth), and the gateway writes the result to the cache (`src/auth/mod.rs`)
 
 **Benefits:**
-- Sub-millisecond session lookups from NATS K/V
+- Fast session lookups from the KV cache
 - Reduced load on NoETL server and PostgreSQL
 - PostgreSQL remains source of truth
 - Automatic cache refresh on validation
@@ -231,9 +233,12 @@ EOF
 noetl register credential -f tests/fixtures/credentials/pg_auth.json
 ```
 
-#### NATS Credential (for Session Caching)
+#### NATS Credential (still used by the e2e auth playbooks)
 
-Create a NATS credential for K/V session storage:
+The gateway no longer uses NATS. The `auth0_login` / `auth0_validate_session` playbooks in
+noetl/e2e still contain a `kind: nats` step that writes to a NATS K/V bucket, and that step
+needs this credential. Without NATS the step fails. Register the credential for as long as
+those fixtures keep the step:
 
 ```bash
 # Create credential file
@@ -255,7 +260,7 @@ EOF
 noetl register credential -f tests/fixtures/credentials/nats_credential.json
 ```
 
-The auth0 playbooks use `nats_credential` to cache sessions in the NATS K/V `sessions` bucket for fast gateway lookups.
+The gateway reads its own EHDB KV cache, not this NATS bucket.
 
 ## Auth0 Customization
 

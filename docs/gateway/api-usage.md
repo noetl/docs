@@ -391,6 +391,8 @@ if __name__ == "__main__":
 
 ### Authentication Endpoints
 
+Request and response shapes from noetl/gateway v3.22.2 (`src/auth/mod.rs`).
+
 #### POST /api/auth/login
 
 Exchange Auth0 token for a session token.
@@ -398,9 +400,12 @@ Exchange Auth0 token for a session token.
 **Request:**
 ```json
 {
-  "auth0_token": "string (required) - Auth0 id_token",
-  "auth0_domain": "string (required) - Auth0 tenant domain",
-  "session_duration_hours": "integer (optional, default: 8)"
+  "auth0_token": "string (required) - Auth0 token",
+  "auth0_refresh_token": "string (optional)",
+  "auth0_domain": "string (optional) - defaults to the configured domain",
+  "session_duration_hours": "integer (optional, default: 8)",
+  "client_ip": "string (optional) - defaults to the request IP",
+  "client_user_agent": "string (optional)"
 }
 ```
 
@@ -412,7 +417,8 @@ Exchange Auth0 token for a session token.
   "user": {
     "user_id": "integer",
     "email": "string",
-    "display_name": "string"
+    "display_name": "string",
+    "roles": ["string"]
   },
   "expires_at": "ISO8601 timestamp",
   "message": "Authentication successful"
@@ -441,9 +447,11 @@ Validate a session token.
   "user": {
     "user_id": "integer",
     "email": "string",
-    "display_name": "string"
+    "display_name": "string",
+    "roles": ["string"]
   },
-  "expires_at": "ISO8601 timestamp"
+  "expires_at": "ISO8601 timestamp",
+  "message": "string"
 }
 ```
 
@@ -455,7 +463,8 @@ Check if user has access to a specific playbook.
 ```json
 {
   "session_token": "string (required)",
-  "playbook_name": "string (required)"
+  "playbook_path": "string (required)",
+  "permission_type": "execute | view | edit"
 }
 ```
 
@@ -463,8 +472,10 @@ Check if user has access to a specific playbook.
 ```json
 {
   "allowed": true,
-  "playbook_name": "string",
-  "user_id": "integer"
+  "user": { "user_id": "integer", "email": "string", "display_name": "string", "roles": ["string"] },
+  "playbook_path": "string",
+  "permission_type": "string",
+  "message": "string"
 }
 ```
 

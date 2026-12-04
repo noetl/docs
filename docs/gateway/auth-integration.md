@@ -25,9 +25,9 @@ This document describes the complete Auth0 authentication integration between th
 ┌──────────────────────────────────────────────────────────────────┐
 │                  Gateway (Rust - Port 8090)                       │
 │  ┌────────────────────────────────────────────────────────────┐  │
-│  │  Session Cache (NATS K/V):                                 │  │
-│  │    1. Check NATS K/V for cached session (fast path)       │  │
-│  │    2. Cache miss → Call NoETL playbook (slow path)        │  │
+│  │  Session Cache (EHDB KV via NOETL_KV_ADDR):               │  │
+│  │    1. Check KV for cached session (fast path)             │  │
+│  │    2. Miss → validate (playbook or server API), cache it  │  │
 │  │                                                            │  │
 │  │  Public Routes:                                            │  │
 │  │    POST /api/auth/login        → NoETL auth0_login        │  │
@@ -37,24 +37,23 @@ This document describes the complete Auth0 authentication integration between th
 │  │  Protected Routes (middleware validates session):         │  │
 │  │    POST /graphql → Authenticated GraphQL Mutations        │  │
 │  │                                                            │  │
-│  │  Static Files:                                             │  │
-│  │    GET  /              → index.html                        │  │
-│  │    GET  /static/*      → Static assets                     │  │
+│  │  No static files: the UI is served separately             │  │
+│  │  (noetl/gui, or e2e fixtures/gateway_ui)                   │  │
 │  └────────────────────────────────────────────────────────────┘  │
 └─────────────────────────┬────────────────────────────────────────┘
                           │
             ┌─────────────┴─────────────┐
             ▼                           ▼
 ┌───────────────────────┐   ┌──────────────────────────────────────┐
-│  NATS K/V (sessions)  │   │  NoETL Server (Python - Port 8082)   │
+│  EHDB KV (sessions)   │   │  NoETL Server (Rust - Port 8082)     │
 │  ┌─────────────────┐  │   │  ┌────────────────────────────────┐  │
 │  │ Fast session    │  │   │  │  Auth0 Playbooks:              │  │
 │  │ cache lookups   │  │   │  │    auth0_login                 │  │
 │  │ (sub-ms)        │  │   │  │    auth0_validate_session      │  │
 │  └─────────────────┘  │   │  │    check_playbook_access       │  │
 └───────────────────────┘   │  │                                │  │
-                            │  │  Playbooks update NATS K/V     │  │
-                            │  │  after Postgres operations     │  │
+                            │  │  The gateway, not playbooks    │  │
+                            │  │  writes the session cache      │  │
                             │  └────────────────────────────────┘  │
                             └─────────────────────┬────────────────┘
                                                   │
@@ -71,84 +70,48 @@ This document describes the complete Auth0 authentication integration between th
                             └──────────────────────────────────────┘
 ```
 
-## Session Caching with NATS K/V
+## Session Caching
 
-The Gateway uses NATS JetStream K/V as a fast session cache to avoid calling NoETL playbooks for every authenticated request.
+Checked against noetl/gateway v3.22.2. The session cache is **EHDB KV**, reached through the
+events writer's KV face (`NOETL_KV_ADDR`). NATS has been removed from the gateway
+(`NATS-REMOVAL.md`, noetl/ai-meta#212). `NOETL_KV_ADDR` is required: the gateway does not
+start without it, so there is no "cache disabled" mode any more.
 
 ### Cache Flow
 
-**Login Request:**
-1. Gateway receives Auth0 token from UI
-2. Gateway calls `auth0_login` playbook via NoETL
-3. Playbook validates token, creates user/session in Postgres
-4. Gateway receives callback with session details
-5. **Gateway caches session in NATS K/V** (bucket: `sessions`, TTL: 5 min)
+1. A request carries a session token. The gateway looks it up in the `sessions` bucket
+   (`src/session_cache.rs`).
+2. On a hit, the cached session is used.
+3. On a miss, the gateway validates the token. By default it runs the
+   `auth0_validate_session` playbook (`GATEWAY_SESSION_VALIDATE_VIA_PLAYBOOK`, default on).
+   With `NOETL_AUTH_SYNC=true` it calls the server's synchronous fast path,
+   `POST /api/auth/session/validate`, instead.
+4. The **gateway** writes the validated session into the cache (`resolve_session_cache_or_db`,
+   `src/auth/mod.rs`). An invalid token is removed from the cache.
+5. Login (`POST /api/auth/login`) also caches the new session.
 
-**Subsequent Requests (Middleware & Validate):**
-1. **Gateway checks NATS K/V for session** (sub-millisecond lookup)
-2. If found and valid → use cached session data (fast path, no playbook call)
-3. If not found (cache miss) → call `auth0_validate_session` playbook
-4. Playbook validates from Postgres (source of truth)
-5. Gateway receives callback and **caches result in NATS K/V**
+Entries expire after `NOETL_KV_SESSION_TTL_SECS` (default 300). PostgreSQL (`auth` schema)
+stays the source of truth.
 
-**Session Invalidation:**
-- Invalid sessions are removed from cache
-- Cache entries auto-expire via NATS K/V TTL (default: 5 minutes)
-- Postgres remains source of truth
-
-### NATS K/V Session Data
-
-```json
-{
-  "session_token": "abc123...",
-  "user_id": 42,
-  "email": "user@example.com",
-  "display_name": "User Name",
-  "expires_at": "2026-01-15T10:00:00Z",
-  "is_active": true
-}
-```
+:::note
+The `auth0_validate_session` fixture in noetl/e2e still has a `kind: nats` step that writes
+the session to NATS K/V. The gateway no longer reads that cache, so the step has no effect
+on the gateway.
+:::
 
 ### Configuration
 
-**Environment Variables:**
 ```bash
-# NATS connection (with credentials for JetStream K/V access)
-export NATS_URL=nats://noetl:noetl@nats.nats.svc.cluster.local:4222
+# required: events writer KV and SSE faces
+export NOETL_KV_ADDR=noetl-cmdbus-writer-0.noetl.svc.cluster.local:9107
+export NOETL_EVENT_FEED_ADDR=noetl-cmdbus-writer-0.noetl.svc.cluster.local:9105
 
-# Session cache settings
-export NATS_SESSION_BUCKET=sessions        # K/V bucket name (default: sessions)
-export NATS_SESSION_CACHE_TTL_SECS=300     # Cache TTL in seconds (default: 300 = 5 min)
-
-# For Kind cluster (NodePort)
-export NATS_URL=nats://noetl:noetl@localhost:30422
+# optional: cache bucket and TTL (defaults shown)
+export NOETL_KV_SESSION_BUCKET=sessions
+export NOETL_KV_SESSION_TTL_SECS=300
 ```
 
-**NATS Server Configuration (accounts-based):**
-```conf
-accounts {
-  NOETL {
-    jetstream: enabled
-    users: [
-      { user: noetl, password: noetl }
-    ]
-  }
-}
-```
-
-### Graceful Degradation
-
-If NATS K/V is unavailable (connection fails, permissions issue), the gateway:
-- Logs a warning: `Session cache disabled (NATS K/V unavailable)`
-- Continues to work using playbooks for all validations
-- No downtime or errors for users
-
-### Benefits
-
-- **Performance**: Sub-millisecond session lookups from NATS K/V
-- **Scalability**: Reduced load on NoETL server and PostgreSQL
-- **Reliability**: Postgres remains source of truth, graceful degradation
-- **Simplicity**: Gateway handles caching automatically after login/validation
+See the [Deployment Guide](./deployment-guide#environment-variables) for every variable.
 
 ## Components
 
@@ -191,7 +154,7 @@ python3 -m http.server 8080
 
 ### 3. NoETL Auth0 Playbooks
 
-**Already Created** (in `tests/fixtures/playbooks/api_integration/auth0/`):
+**Already Created** (in noetl/e2e, `fixtures/playbooks/api_integration/auth0/`; registered as `api_integration/auth0/*`):
 - `provision_auth_schema.yaml` - Creates database schema
 - `auth0_login.yaml` - Authenticates with Auth0 and creates session
 - `auth0_validate_session.yaml` - Validates session token
@@ -563,8 +526,8 @@ Content-Type: application/json
 
 ## Next Steps
 
-1. ~~**Implement NATS K/V Cache in Gateway**~~: ✅ Implemented - Gateway checks NATS K/V before calling playbooks
-2. ~~**Session TTL**~~: ✅ Implemented - NATS K/V bucket configured with automatic TTL (default: 5 min)
+1. ~~**Session cache in Gateway**~~: ✅ Implemented, now on EHDB KV (NATS removed)
+2. ~~**Session TTL**~~: ✅ Implemented: `NOETL_KV_SESSION_TTL_SECS` (default 300 s)
 3. ~~**Cache Invalidation**~~: ✅ Implemented - Invalid sessions removed from cache automatically
 4. **Integrate Auth0 SDK**: Use Auth0 JavaScript SDK for proper OAuth flow
 5. **Add Refresh Tokens**: Implement token refresh before expiration
@@ -580,7 +543,7 @@ Content-Type: application/json
 - `src/auth/mod.rs` - Auth endpoints with cache-first validation
 - `src/auth/middleware.rs` - Session validation middleware with cache support
 - `src/auth/types.rs` - User context types
-- `src/session_cache.rs` - NATS JetStream K/V session cache module
+- `src/session_cache.rs` - EHDB KV session cache module (noetl/gateway)
 - `src/config/gateway_config.rs` - Configuration with session cache settings
 - `src/main.rs` - Gateway startup with session cache initialization
 
