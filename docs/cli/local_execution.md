@@ -10,6 +10,12 @@ description: Run NoETL playbooks locally without distributed execution
 
 The `noetl run` command with local runtime executes NoETL playbooks directly using the Rust interpreter, without requiring a running server, worker, or database. This provides a lightweight way to use playbooks for automation tasks similar to taskfiles or Makefiles.
 
+:::note[Checked against cli v6.4.5]
+The local runtime reads playbooks in its own dialect, which differs from the server's
+(`case:` and `vars:` work here but not on the server; `set:`, `loop:` and tool lists work
+on the server but not here). See [Local and Server Dialects](/docs/cli/local_vs_server_dialect).
+:::
+
 ## Runtime Selection
 
 Local execution is one of two runtime modes available:
@@ -45,7 +51,7 @@ noetl run ./playbook.yaml
 - **Auto-Discovery**: Finds `noetl.yaml` or `main.yaml` in the current directory (deprecated `run-legacy` only)
 - **Target-Based**: Run specific workflow steps like taskfile targets
 - **Tool Support**: Dispatches through the same `noetl-tools` registry as the distributed worker
-- **Variable Templating**: Jinja2-style template rendering
+- **Variable Templating**: `{{ … }}` token substitution with a few filters (not full Jinja2; see [Template Rendering](#template-rendering))
 - **Result Capture**: Store and pass results between steps
 - **Executor Validation**: Validates playbook requirements against local runtime capabilities
 
@@ -83,7 +89,7 @@ workflow:
 - `profile`: Preferred execution profile (`local` or `distributed`)
 - `version`: Runtime version string for compatibility checking
 - `requires.tools`: Capability tokens validated against the local runtime's
-  declared set: `shell`, `http`, `duckdb`, `rhai`, `playbook`, `auth`, `sink`
+  declared set: `shell`, `http`, `duckdb`, `rhai`, `playbook`, `auth`, `sink`, `agent`
 - `requires.features`: Validated against `case_v1`, `case_v2` (Rhai conditions),
   `loop_v1`, `vars_v1`, `jinja2`
 
@@ -175,7 +181,7 @@ noetl run bootstrap --verbose
 
 ## Supported Tool Types
 
-The local runtime supports the following tool kinds (CLI 6.0.0):
+The local runtime supports the following tool kinds (cli v6.4.5):
 
 | Tool Kind | Description | Use Case |
 |-----------|-------------|----------|
@@ -188,6 +194,7 @@ The local runtime supports the following tool kinds (CLI 6.0.0):
 | `sink` | Write a step's result to a sink | Persisting output |
 | `provider` | Cloud provider operations (plan and apply), using the same tool as the worker | Infrastructure as Playbook |
 | `agent` | A Claude tool-use loop whose tools are playbooks | AI agent steps |
+| `mcp` | Call a tool on an MCP server (a `mcp/<path>` catalog server needs an endpoint env var locally) | MCP integrations |
 | `noop` | Does nothing, deliberately | Placeholders, routing |
 
 Any other kind makes the whole playbook fail at load. See
@@ -564,9 +571,10 @@ By default, payload does shallow merge (override) with playbook workload:
 # Shallow merge (default) - payload overrides playbook values
 noetl run playbook.yaml --payload '{"target":"staging"}'
 
-# Deep merge - recursively merges nested objects (future support)
-noetl run playbook.yaml --payload '{"config":{"debug":true}}' --merge
 ```
+
+There is no deep merge: `noetl run` has no `--merge` flag (only the hidden, deprecated
+`run-legacy` accepts one).
 
 **Example Playbook**:
 
@@ -586,10 +594,15 @@ workflow:
     tool:
       kind: shell
       cmds:
-        - echo "Deploying to {{ target }}"
-        - echo "Registry: {{ registry }}"
-        - echo "Version: {{ version }}"
+        - 'echo "Deploying to {{ workload.target }}"'
+        - 'echo "Registry: {{ workload.registry }}"'
+        - 'echo "Version: {{ workload.version }}"'
 ```
+
+Use `{{ workload.<key> }}` here. A plain `{{ target }}` resolves only for keys passed with
+`--set` or `--payload`; a default that comes only from the playbook's `workload:` stays as
+the literal text `{{ target }}`. Quote a command that contains `: `, or YAML reads it as a
+mapping.
 
 **Usage Examples**:
 
@@ -657,10 +670,18 @@ Extract values from step results:
 
 ### Template Rendering
 
-Supported patterns:
+The local runtime substitutes tokens; it does not run a Jinja2 engine
+(`noetl-executor/src/template.rs`). Supported tokens:
 - `{{ workload.variable }}` - Workload variables
+- `{{ variable }}` - Keys passed with `--set` or `--payload`
 - `{{ vars.variable }}` - Extracted variables from vars blocks
-- `{{ step_name.result }}` - Step execution results
+- `{{ input.key }}`, `{{ args.key }}` - A step's `input:` and an arc's `args:`
+- `{{ step_name.result }}` - Step execution results, as one string
+- One filter per token: `lower`, `upper`, `trim` or `default`
+
+Expressions such as `{{ 1 + 1 }}` or `{{ x.items | length }}` are not evaluated, and a
+token whose name is unknown is left in the output as it is. Step `set:` is not applied
+locally, so `{{ ctx.* }}` names never resolve here.
 
 ## Target Execution
 
@@ -701,20 +722,23 @@ workflow:
 
 **Usage**:
 ```bash
-# Run full workflow (starts from "start" step)
+# Run full workflow (starts from the first step)
 noetl run automation_tasks.yaml
 
 # Run only build step
-noetl run automation_tasks.yaml build
+noetl run automation_tasks.yaml --target build
 
 # Run only deploy step
-noetl run automation_tasks.yaml deploy
+noetl run automation_tasks.yaml -t deploy
 ```
 
 **Default Behavior**:
-- If no target specified: starts from `"start"` step
-- If target specified: runs from that step only
-- If `"start"` step doesn't exist and no target: error
+- If no target is given: starts from `executor.spec.entry_step` if set, otherwise from the
+  **first step in the workflow list**, whatever its name
+- If a target is given (`--target`/`-t`): starts from that step and follows its `next`
+- A target that names no step fails with `Step '<name>' not found`
+
+The target is a flag. `noetl run <file> <step>` fails with `unexpected argument`.
 
 ## Conditional Flow Control
 
@@ -736,10 +760,12 @@ workflow:
     case:
       - when: "{{ workload.environment }} == production"
         then:
-          - step: prod_setup
+          next:
+            - step: prod_setup
       - when: "{{ workload.environment }} == staging"
         then:
-          - step: staging_setup
+          next:
+            - step: staging_setup
         else:
           - step: dev_setup
   
@@ -772,17 +798,20 @@ workflow:
     case:
       - when: "{{ workload.deploy }} == true"
         then:
-          - step: deploy_app
-          - step: verify_app  # Multiple steps executed in sequence
+          next:
+            - step: deploy_app
       - when: "{{ workload.deploy }} != true"
         then:
-          - step: skip_deploy
+          next:
+            - step: skip_deploy
   
   - step: deploy_app
     tool:
       kind: shell
       cmds:
         - "kubectl apply -f deployment.yaml"
+    next:
+      - step: verify_app
   
   - step: verify_app
     tool:
@@ -798,10 +827,19 @@ workflow:
 ```
 
 **Conditional Features**:
-- **when**: Condition expression (supports `==`, `!=`, truthy checks)
-- **then**: Steps to execute if condition is true (can be multiple for sequence execution)
-- **else**: Optional steps to execute if condition is false
+- **when**: Condition expression (supports `==`, `!=`, `in`, `not in`, `not`, `and`, `or`,
+  truthy checks), or `rhai:` with a Rhai expression
+- **then**: a mapping with `next:`, a list of targets. In cli v6.4.5 the list form
+  `then: [- step: x]` parses but routes nowhere, so always write `then: {next: [...]}`
+- **then.next** is exclusive: only the first target whose `when` is true (or absent) runs.
+  To run steps in sequence, chain them with each step's own `next`
+- **else**: Optional list of targets, run when that entry's condition is false
 - **Multiple cases**: First matching condition wins
+
+:::caution[Local only]
+The server refuses `case:` blocks. On the server, route with `next.arcs` and `when:`; see
+[Local and Server Dialects](/docs/cli/local_vs_server_dialect).
+:::
 
 **Supported Operators**:
 - `{{ var }} == value` - Equality check
@@ -856,9 +894,9 @@ workflow:
 ```
 
 ```bash
-noetl run build.yaml clean
-noetl run build.yaml build
-noetl run build.yaml test
+noetl run build.yaml --target clean
+noetl run build.yaml --target build
+noetl run build.yaml --target test
 ```
 
 ### 2. CI/CD Pipelines
@@ -1007,8 +1045,8 @@ workflow:
 | Scalability | Single machine | Distributed execution |
 | Event Log | No persistence | Full event tracking |
 | Observability | Stdout only | ClickHouse, metrics, traces |
-| Authentication | None | Credential vault integration |
-| Tool Support | shell, http, playbook | All tools (postgres, duckdb, python, etc.) |
+| Authentication | Local credential store: `NOETL_CREDENTIAL_<ALIAS>` or `noetl credential set` (for `http` and `agent` steps) | Server credential store and keychain |
+| Tool Support | shell, http, playbook, duckdb, auth, sink, rhai, provider, agent, mcp, noop | The server's tool kinds (postgres, python, workbook, …); `provider` is local-only |
 | Resumability | No | Yes (event-driven) |
 
 **When to use local execution**:
@@ -1032,16 +1070,22 @@ workflow:
 Execute a playbook locally:
 
 ```bash
-noetl run <playbook_file> [target] [options]
+noetl run <ref> [options]
 ```
 
 **Arguments**:
-- `<playbook_file>`: Path to YAML playbook file (required)
-- `[target]`: Optional step name to execute (default: "start")
+- `<ref>`: Path to the YAML playbook file (required). Catalog references need `-r distributed`
 
-**Options**:
+**Options** (cli v6.4.5, `noetl run --help`):
+- `-r, --runtime <local|distributed|auto>`: where to run (default: context, else local)
+- `-t, --target <step>`: start from this step (local runtime only; default: the first step)
 - `--set <key>=<value>`: Set variable (repeatable)
-- `--verbose`: Show detailed execution output
+- `--payload <json>` (alias `--workload`), `-i, --input <file>`: workload values
+- `-v, --verbose`: Show detailed execution output
+- `--dry-run`: validate and show the plan without executing
+- `-j, --json`: print the run outcome as JSON on stdout
+- `--event-buffer`: record local events for `noetl push`
+- `--facts-out <file>`: append `kind: provider` ownership facts to a JSONL file
 
 **Examples**:
 
@@ -1050,16 +1094,16 @@ noetl run <playbook_file> [target] [options]
 noetl run automation/tasks.yaml
 
 # Run specific step
-noetl run automation/tasks.yaml deploy
+noetl run automation/tasks.yaml --target deploy
 
 # Pass variables
 noetl run automation/tasks.yaml --set env=prod --set version=v2.5
 
 # Verbose output
-noetl run automation/tasks.yaml build --verbose
+noetl run automation/tasks.yaml --target build --verbose
 
 # Combine options
-noetl run automation/tasks.yaml deploy \
+noetl run automation/tasks.yaml --target deploy \
   --set region=us-east-1 \
   --set cluster=production \
   --verbose
@@ -1077,13 +1121,17 @@ Current local execution does NOT support:
 
 1. **Database Tools**: postgres, snowflake and other server-side database tools (`duckdb` is supported)
 2. **Python Tool**: Execution of embedded Python code
-3. **Iterator Tool**: Loop constructs
-4. **Event Persistence**: No event log. `--event-buffer` writes a local Arrow
+3. **Loops**: `loop:` is parsed and ignored, so the step runs once
+4. **`set:`**: parsed and ignored; use step `vars:` locally
+5. **Tool lists and policies**: a `tool:` list does not parse; `spec.policy` is ignored
+6. **`workbook`**: refused
+7. **Event Persistence**: No event log. `--event-buffer` writes a local Arrow
    Feather buffer that `noetl push` can upload later (see
    [Deployment Modes](/docs/architecture/deployment_modes))
-5. **Credential Vault**: No credential resolution (use environment variables)
-6. **NATS Integration**: No message queue coordination
-7. **Observability**: No metrics/traces (only stdout)
+8. **Credential Vault**: No server keychain. `credential: <alias>` in `http` and `agent`
+   steps reads `NOETL_CREDENTIAL_<ALIAS>` or a file written by `noetl credential set`
+9. **NATS Integration**: No message queue coordination
+10. **Observability**: No metrics/traces (only stdout)
 
 **Unsupported Tool Handling** (CLI 6.0.0 and later): a playbook that uses any
 tool kind the local runtime cannot execute is refused **at load**, before any
@@ -1096,7 +1144,7 @@ step runs.
 Playbook 'my_playbook' uses tool kinds the local runtime cannot run:
   step `load_rows`: kind `postgres`
   step `score`: kind `python`
-Local tool kinds: shell, http, playbook, duckdb, auth, sink, rhai, provider, agent, noop.
+Local tool kinds: shell, http, playbook, duckdb, auth, sink, rhai, provider, agent, mcp, noop.
 Run it on a cluster instead: noetl run my_playbook.yaml --runtime distributed
 ```
 
@@ -1200,7 +1248,7 @@ Error: Step 'start' not found
 
 **Solution**: Either add a "start" step or specify a target:
 ```bash
-noetl run playbook.yaml existing_step_name
+noetl run playbook.yaml --target existing_step_name
 ```
 
 ### Template Variable Not Replaced
@@ -1341,7 +1389,7 @@ Demonstrates shell command execution with both string and array formats:
 noetl run automation/examples/test_local.yaml --verbose
 
 # Run specific target
-noetl run automation/examples/test_local.yaml list_files --verbose
+noetl run automation/examples/test_local.yaml --target list_files --verbose
 ```
 
 **What it does**:
@@ -1379,10 +1427,10 @@ Real-world example for NoETL project automation (similar to taskfile):
 
 ```bash
 # Register test credentials
-noetl run automation/test.yaml register_credentials
+noetl run automation/test.yaml --target register_credentials
 
 # Register test playbooks
-noetl run automation/test.yaml register_playbooks
+noetl run automation/test.yaml --target register_playbooks
 
 # Run specific automation task
 noetl run automation/test.yaml <target_name>
@@ -1473,7 +1521,7 @@ cd /path/to/noetl
 ./bin/noetl run automation/examples/test_local.yaml --verbose
 
 # Run specific target from shell example
-./bin/noetl run automation/examples/test_local.yaml list_files --verbose
+./bin/noetl run automation/examples/test_local.yaml --target list_files --verbose
 ```
 
 ### With Variable Overrides
@@ -1490,10 +1538,10 @@ cd /path/to/noetl
 
 ```bash
 # Run just the build step
-./bin/noetl run automation/examples/parent_playbook.yaml call_build --verbose
+./bin/noetl run automation/examples/parent_playbook.yaml --target call_build --verbose
 
 # Run just the deploy step
-./bin/noetl run automation/examples/parent_playbook.yaml call_deploy --verbose
+./bin/noetl run automation/examples/parent_playbook.yaml --target call_deploy --verbose
 ```
 
 ## Creating Your Own Examples
