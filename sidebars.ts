@@ -171,6 +171,15 @@ const sidebars: SidebarsConfig = {
     },
     {
       type: 'category',
+      label: 'ehgraph',
+      link: {
+        type: 'doc',
+        id: 'ehgraph/index',
+      },
+      items: ['ehgraph/model-and-query', 'ehgraph/operations'],
+    },
+    {
+      type: 'category',
       label: 'Features',
       link: {
         type: 'generated-index',
