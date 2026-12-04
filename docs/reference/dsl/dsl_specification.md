@@ -65,6 +65,10 @@ A playbook document MUST contain only these root sections:
 
 ### 1.2 Example Root Layout
 
+Updated to the root keys server v3.165.5 reads: `apiVersion`, `kind`, `metadata`, `workload`,
+`keychain`, `workbook` (a list of `{name, tool}`), `workflow` and the unused root `vars`.
+There is no root `executor:` on the server.
+
 ```yaml
 apiVersion: noetl.io/v2
 kind: Playbook
@@ -77,28 +81,23 @@ metadata:
 
 keychain:
   - name: pg_k8s
-    kind: postgres_credential
-
-executor:
-  kind: distributed
-  spec:
-    pool: default
-    policy:
-      # global runtime defaults (implementation-defined)
-      results:
-        reference_first: true
-      limits:
-        max_payload_bytes: 1048576
+    credential: pg_k8s          # a registered credential
 
 workload:
   api_url: "https://example.com"
 
+workbook:
+  - name: ping
+    tool:
+      kind: http
+      method: GET
+      url: "{{ workload.api_url }}/ping"
+
 workflow:
   - step: start
-    ...
-
-workbook:
-  tasks: {}
+    tool:
+      kind: workbook
+      name: ping
 ```
 
 ---
@@ -464,16 +463,15 @@ The following constructs are **non-standard** for baseline v2:
 
 ## 13. Appendix: Minimal Standard step example
 
+Updated to what server v3.165.5 and tools 4.7.x run. `set` replaces `set_iter`, and rules
+read `output`. There is no `admit` policy and no per-phase `timeout` map; the `http` tool
+takes `timeout_seconds`. There is no `step.failed` arc either: a failed step ends the
+execution `FAILED` instead of following an arc. A later item reads an earlier one by label
+(`fetch_page.data`). A Postgres error is not classified by SQLSTATE, so the rule retries on
+any error.
+
 ```yaml
 - step: fetch_transform_store
-
-  spec:
-    policy:
-      admit:
-        rules:
-          - else:
-              then: { allow: true }
-
   loop:
     spec:
       mode: sequential
@@ -489,7 +487,8 @@ The following constructs are **non-standard** for baseline v2:
               - else:
                   then:
                     do: continue
-                    set_iter: { page: 1, has_more: true }
+                    set:
+                      iter.page: 1
 
     - fetch_page:
         kind: http
@@ -498,33 +497,30 @@ The following constructs are **non-standard** for baseline v2:
         params:
           page: "{{ iter.page }}"
           pageSize: "{{ iter.endpoint.page_size }}"
+        timeout_seconds: 15
         spec:
-          timeout: { connect: 5, read: 15 }
           policy:
             rules:
-              - when: "{{ outcome.status == 'error' and outcome.http.status in [429,500,502,503,504] }}"
+              - when: "{{ output.status == 'error' and output.data.status_code in [429, 500, 502, 503, 504] }}"
                 then: { do: retry, attempts: 10, backoff: exponential, delay: 2.0 }
-              - when: "{{ outcome.status == 'error' }}"
+              - when: "{{ output.status == 'error' }}"
                 then: { do: fail }
               - else:
-                  then:
-                    do: continue
-                    set_iter:
-                      has_more: "{{ outcome.result.data.paging.hasMore | default(false) }}"
-                      page: "{{ outcome.result.data.paging.page | default(iter.page) }}"
-                      items: "{{ outcome.result.data.data | default([]) }}"
+                  then: { do: continue }
 
     - save_page:
         kind: postgres
         auth: pg_k8s
-        command: "INSERT INTO ..."
+        query: "INSERT INTO pages (endpoint, page, body) VALUES ($1, $2::bigint, $3::text::jsonb)"
+        params:
+          - "{{ iter.endpoint.path }}"
+          - "{{ iter.page }}"
+          - "{{ fetch_page.data | tojson }}"
         spec:
           policy:
             rules:
-              - when: "{{ outcome.status == 'error' and outcome.pg.code in ['40001','40P01'] }}"
+              - when: "{{ output.status == 'error' }}"
                 then: { do: retry, attempts: 5, backoff: exponential, delay: 2.0 }
-              - when: "{{ outcome.status == 'error' }}"
-                then: { do: fail }
               - else:
                   then: { do: continue }
 
@@ -533,12 +529,12 @@ The following constructs are **non-standard** for baseline v2:
         spec:
           policy:
             rules:
-              - when: "{{ iter.has_more == true }}"
+              - when: "{{ fetch_page.data.paging.hasMore }}"
                 then:
                   do: jump
                   to: fetch_page
-                  set_iter:
-                    page: "{{ (iter.page | int) + 1 }}"
+                  set:
+                    iter.page: "{{ iter.page + 1 }}"
               - else:
                   then: { do: break }
 
@@ -548,6 +544,4 @@ The following constructs are **non-standard** for baseline v2:
     arcs:
       - step: validate_results
         when: "{{ event.name == 'loop.done' }}"
-      - step: cleanup
-        when: "{{ event.name == 'step.failed' }}"
 ```

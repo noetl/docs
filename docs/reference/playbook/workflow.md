@@ -34,12 +34,6 @@ Standard removals (vs legacy docs):
 ```yaml
 workflow:
   - step: start
-    next:
-      spec: { mode: exclusive }
-      arcs:
-        - step: fetch
-
-  - step: fetch
     tool:
       - call:
           kind: http
@@ -48,7 +42,9 @@ workflow:
           spec:
             policy:
               rules:
-                - when: "{{ outcome.status == 'error' }}"
+                - when: "{{ output.status == 'error' and output.data.status_code in [429, 500, 502, 503, 504] }}"
+                  then: { do: retry, attempts: 5, backoff: exponential, delay: 2 }
+                - when: "{{ output.status == 'error' }}"
                   then: { do: fail }
                 - else:
                     then: { do: break }
@@ -56,11 +52,10 @@ workflow:
       spec: { mode: exclusive }
       arcs:
         - step: end
-          when: "{{ event.name == 'step.done' }}"
 
   - step: end
     tool:
-      - done: { kind: noop }
+      kind: noop
 ```
 
 ## References
