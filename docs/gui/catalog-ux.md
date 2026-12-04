@@ -12,7 +12,25 @@ therefore not just a list of playbooks: it is the entry point for every
 resource kind a user or agent can reference from the terminal-style
 prompt.
 
-The current kind-aware surface groups resources into three primary
+:::caution[Design intent versus GUI v1.12.2]
+This page mixes design intent with shipped behaviour. In noetl/gui v1.12.2:
+
+- The **catalog view** (`src/components/Catalog.tsx`) lists only `Playbook` resources:
+  `getPlaybooks()` posts `{resource_type: "Playbook"}` to `/catalog/list`
+  (`src/services/api.ts`). It has no Playbook/MCP/Credential tabs.
+- **MCP** resources appear as `/mcp/<name>` workspaces in the [terminal console](terminal-console.md),
+  through `getCatalogResources("mcp")` and `/catalog/agents/list`. **Credentials** have their own
+  view (`/credentials`, `GET /credentials`).
+- **Search** matches path, `metadata.name` and `metadata.description` (`searchPlaybooks`). It does
+  not match tags.
+- **Version collapse** is not applied by the GUI. The server supports `latest_only: true` on
+  `POST /api/catalog/list` (`DISTINCT ON (path) … ORDER BY path, version DESC` in
+  `src/db/queries/catalog.rs`), but the GUI does not send it, so every version is listed.
+
+The rest of this page describes the target design.
+:::
+
+The target kind-aware surface groups resources into three primary
 tabs:
 
 - **Playbook** — executable workflows, including agent and lifecycle
@@ -74,8 +92,9 @@ same path.
 The GUI should treat the gateway as the browser-facing API boundary.
 Authenticated browser traffic goes through gateway routes, and the
 gateway proxies NoETL requests to the server behind the cluster
-boundary. That keeps Auth0 session validation, NATS K/V session cache
-checks, request IDs, and NoETL execution calls on one consistent path.
+boundary. That keeps Auth0 session validation, the gateway's session cache
+(EHDB KV via `NOETL_KV_ADDR` since gateway v3.22), request IDs, and NoETL execution
+calls on one consistent path.
 
 For custom frontends, see [Build Custom UI with Gateway](custom-ui-gateway.md).
 

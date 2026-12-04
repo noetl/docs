@@ -18,7 +18,7 @@ cd ai-meta
 git submodule update --init --recursive
 ```
 
-This gives you all 12 NoETL repos checked out at their pinned SHAs.
+This checks out every submodule listed in `.gitmodules` (38 on 2026-12-04) at its pinned SHA.
 
 ## 2. Verify the State
 
