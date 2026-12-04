@@ -1,6 +1,6 @@
 # Rhai Tool
 
-Run Rhai scripts for lightweight transformations or token resolution.
+Run Rhai scripts for small, fast transformations on the worker.
 
 ## Basic Usage
 
@@ -11,9 +11,14 @@ Run Rhai scripts for lightweight transformations or token resolution.
     code: |
       let token = "abc";
       #{ auth_token: token }
+  next:
+    arcs:
+      - step: end
 ```
 
 ## Notes
 
-- Use Rhai for small, fast expressions.
-- Return values with a map literal like `#{ key: value }`.
+- The value of the last expression is the step result; return a map literal like
+  `#{ key: value }`.
+- `args` passes values in as string variables; the step context variables are in scope too.
+- Source: `noetl-tools/src/tools/rhai.rs` (4.7.1).

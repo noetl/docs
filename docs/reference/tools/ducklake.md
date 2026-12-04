@@ -1,62 +1,30 @@
 ---
-sidebar_position: 8
-title: DuckLake Tool 
-description: Distributed DuckDB with a PostgreSQL metastore for multi-worker concurrency 
+sidebar_position: 4
+title: DuckLake Tool
+description: kind ducklake runs as DuckDB in the Rust worker
 ---
 
-# DuckLake Tool 
+# DuckLake Tool
 
-The `ducklake` tool executes DuckDB SQL with a **PostgreSQL-backed metastore** so multiple workers can read/write concurrently without DuckDB file locking conflicts.
+In the Rust worker `kind: ducklake` is an alias of [`kind: duckdb`](/docs/reference/tools/duckdb). It takes the
+same fields (`query`/`command`, `params`, `db_path`, `as_objects`) and returns the same
+result. Source: `noetl-tools/src/tools/ducklake.rs` (4.7.1).
 
-Use it when you need:
-- concurrent multi-worker writes/reads to the same logical tables
-- snapshot/time-travel semantics (implementation-defined)
-- shared storage-backed data path
-
----
-
-## Basic usage
+The fields an older runtime read (`catalog_connection`, `catalog_name`, `data_path`, a
+Postgres metastore through `auth`) are not read. To use a DuckLake catalog, attach it with
+SQL:
 
 ```yaml
-- step: create_table
+- step: lake_query
   tool:
-    - ddl:
-        kind: ducklake
-        # Either provide an explicit connection string...
-        # catalog_connection: "postgresql://user:pass@host:5432/ducklake_catalog"
-        # ...or provide unified auth (runtime-defined)
-        auth:
-          source: credential
-          key: ducklake_catalog_pg
-          service: postgres
-        catalog_name: analytics
-        data_path: /opt/noetl/data/ducklake
-        command: |
-          CREATE TABLE IF NOT EXISTS users(id INTEGER, email VARCHAR);
-          INSERT INTO users VALUES (1, 'a@example.com');
-        spec:
-          policy:
-            rules:
-              - when: "{{ outcome.status == 'error' }}"
-                then: { do: fail }
-              - else:
-                  then: { do: break }
+    kind: ducklake
+    query: |
+      INSTALL ducklake; LOAD ducklake;
+      ATTACH 'ducklake:postgres:dbname=lake host=pg' AS lake (DATA_PATH '/data/lake/');
+      SELECT count(*) AS n FROM lake.events;
+  next:
+    arcs:
+      - step: end
 ```
 
----
-
-## Required fields
-
-| Field | Meaning |
-|---|---|
-| `catalog_connection` | Postgres connection string for the metastore (optional if `auth` is provided) |
-| `auth` | Unified auth config resolved to a Postgres connection (optional if `catalog_connection` is provided) |
-| `catalog_name` | DuckLake catalog name |
-| `data_path` | Shared path for data files (RWX storage in k8s) |
-| `command` or `commands` | SQL to execute |
-
----
-
-## See also
-- DuckDB tool: `documentation/docs/reference/tools/duckdb.md`
-- Retry semantics: `documentation/docs/reference/retry_mechanism.md`
+Keep credentials out of the SQL text; the connection string above has none.

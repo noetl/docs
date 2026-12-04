@@ -1,6 +1,6 @@
 # Shell Tool
 
-Run shell commands from a playbook step using the local runtime or worker runtime.
+Run a shell command on the worker.
 
 ## Basic Usage
 
@@ -8,11 +8,16 @@ Run shell commands from a playbook step using the local runtime or worker runtim
 - step: list_files
   tool:
     kind: shell
-    cmds:
-      - ls -la
+    command: ls -la
+  next:
+    arcs:
+      - step: end
 ```
 
 ## Notes
 
-- Use shell for system utilities or one-off checks.
-- Prefer dedicated tools for database or HTTP actions when available.
+- `command` is one string, run with `sh -c` (set `shell` to use another shell). A
+  `cmds` list is not read.
+- `cwd`, `env` and `timeout_seconds` are optional.
+- The result is `{exit_code, stdout, stderr}`; a non-zero exit code fails the step.
+- Prefer the dedicated tools for database or HTTP work.

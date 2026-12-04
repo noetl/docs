@@ -1,7 +1,6 @@
-# Python tool (playbook authoring) — current DSL
+# Python tool (playbook authoring)
 
-Use `kind: python` tasks inside `step.tool`.
+Use `kind: python` in `step.tool`. Pass values with `input:` and set `result` in `code`.
 
 ## See also
-- standard Python tool: `documentation/docs/reference/tools/python.md`
-- Script loading / script jobs: `documentation/docs/reference/script_execution_v2.md`
+- [Python tool reference](/docs/reference/tools/python)

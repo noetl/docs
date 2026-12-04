@@ -1,9 +1,10 @@
-# Retry in steps — current DSL
+# Retry in steps
 
-current DSL removes step-level `retry:` blocks.
+There is no step-level `retry:` block.
 
-Retry belongs to **task policy** (`task.spec.policy.rules`) and is evaluated by the worker after a task produces its final `outcome`.
+Retry is a policy rule on an item of a tool list (`spec.policy.rules`), run by the
+worker's `task_sequence` after the item finishes. On a single tool the rules are ignored, so
+write a one-item list to retry one call.
 
 ## See also
-- Retry mechanism (standard): `documentation/docs/reference/retry_mechanism.md`
-- Step spec: `documentation/docs/reference/dsl/step_spec.md`
+- [Policy rules](/docs/reference/tools/#policy-rules)

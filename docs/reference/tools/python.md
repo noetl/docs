@@ -1,66 +1,75 @@
 ---
-sidebar_position: 3
-title: Python Tool 
-description: Execute inline Python or external scripts as pipeline tasks 
+sidebar_position: 5
+title: Python Tool
+description: Fields, inputs and result for kind python, as the worker runs it today
 ---
 
-# Python Tool 
+# Python Tool
 
-The `python` tool runs Python code inside a standard step pipeline (`step.tool`).
+`kind: python` runs Python code in a `python3` process on the worker. Source:
+`noetl-tools/src/tools/python.rs` (4.7.1).
 
-Python task modes (implementation-defined, common in NoETL runtimes):
-- **Pure code mode:** set a top-level `result = ...` in your code
-- **Legacy mode:** define `main(...)` and return a JSON-serializable object
-
-Standard reminders:
-- Use `workload` for immutable inputs, `ctx` for execution-scoped state, `iter` for iteration-scoped state.
-- Use `task.spec.policy.rules` for retry/fail/jump/break/continue.
-
----
-
-## Basic usage (pure code mode)
+## Example
 
 ```yaml
 - step: transform
   tool:
-    - run:
-        kind: python
-        args:
-          items: "{{ workload.items }}"
-        code: |
-          result = {"count": len(items)}
-        spec:
-          policy:
-            rules:
-              - when: "{{ outcome.status == 'error' }}"
-                then: { do: fail }
-              - else:
-                  then: { do: break }
+    kind: python
+    input:
+      items: "{{ workload.items }}"
+    code: |
+      result = {"count": len(items)}
+  next:
+    arcs:
+      - step: end
 ```
 
----
+## Fields
 
-## External scripts (`script` descriptor)
+| Field | Type | Default | Meaning |
+|---|---|---|---|
+| `code` | string | | Inline code. |
+| `script` | map | | Load the code from elsewhere (see below). Either `code` or `script` is needed. |
+| `input` (or `args`) | map | `{}` | Values passed in. Each key becomes a global variable. |
+| `env` | map | `{}` | Environment variables for the process. |
+| `timeout_seconds` | integer | none | Kill the process after this many seconds. |
+| `cwd` | string | none | Working directory. |
+| `python` | string | `python3` (or `PYTHON_PATH`) | Interpreter. |
 
-Python also supports the standard `script` descriptor (`uri` + `source`) to load code from GCS/S3/HTTP/filesystem.
+`libs` is accepted by the server but not read. Packages must already be installed in the
+worker image.
+
+## How the result is produced
+
+The tool takes the first of these that applies:
+
+1. a global named `result`;
+2. the return value of `main(**input)` (or `async def main`), when no `result` is set;
+3. a top-level `return` statement: the code is wrapped in a function and the returned
+   value becomes `result`.
+
+Read it in a later step as `{{ transform.count }}` (or `{{ transform.data.count }}`), or
+as `{{ output.data.count }}` in this step's `set:` and `next`.
+
+## Loading code with `script`
 
 ```yaml
-- run_external:
+- step: run_external
+  tool:
     kind: python
     script:
       uri: gs://my-bucket/scripts/analyze.py
       source:
         type: gcs
-        auth: gcp_service_account
-    args:
+    input:
       dataset: "{{ workload.dataset }}"
+  next:
+    arcs:
+      - step: end
 ```
 
-See `documentation/docs/reference/script_execution_v2.md` for the script descriptor.
+`source.type` is `inline` (with `source.code`), `file` (`uri` is a local path on the
+worker), `gcs` (`uri` is `gs://…`, read with application default credentials) or `http`
+(`source.endpoint`, or `uri`, is fetched; `source.method` defaults to GET).
 
----
-
-## See also
-- Variables/scopes: `documentation/docs/reference/variables_v2.md`
-- Retry semantics: `documentation/docs/reference/retry_mechanism.md`
-- Result storage (reference-first): `documentation/docs/reference/result_storage.md`
+Retry works as for other tools: put the call in a tool list with `spec.policy.rules`.

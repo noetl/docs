@@ -8,6 +8,14 @@ description: Call Model Context Protocol servers from NoETL playbook executions
 
 `kind: mcp` lets a NoETL worker call a Model Context Protocol server from inside a playbook execution. This keeps MCP activity in the normal NoETL audit path: the user or scheduler starts a playbook, the server issues a command, the worker calls the MCP server, and the result is recorded in `noetl.event`, `noetl.command`, and the `noetl.execution` projection.
 
+:::warning[Gated kind]
+The server refuses `kind: mcp` unless it runs with `NOETL_TOOL_KIND_MCP=true`; with the
+gate off, registration fails with `tool kind 'mcp' is recognised but disabled on this
+server`. Any noetl/worker runs the kind once the server admits it. Source:
+`orchestrate-core/schema/dsl-manifest.json` (server v3.165.5) and
+`noetl-tools/src/tools/mcp.rs` (4.7.1).
+:::
+
 The GUI terminal should use this pattern for operational commands. It should launch an agent playbook and render the resulting execution, rather than calling MCP servers directly from the browser.
 
 ## Basic Tool Call
@@ -31,7 +39,7 @@ workload:
     namespace: noetl
 
 workflow:
-  - step: call_mcp
+  - step: start
     tool:
       kind: mcp
       server: kubernetes
@@ -46,11 +54,11 @@ workflow:
 | Field | Description |
 |---|---|
 | `server` | Logical MCP server name. Used for reporting and environment fallback lookup. |
-| `endpoint` | MCP server HTTP endpoint. If omitted, the worker checks `NOETL_MCP_<SERVER>_URL`, then `NOETL_MCP_URL`. |
+| `endpoint` | MCP server HTTP endpoint (`url`, `server_url` and `base_url` are also read). If omitted, the worker checks `NOETL_MCP_<SERVER>_ENDPOINT`, then `NOETL_MCP_URL`. |
 | `method` | MCP method. Supported first-class methods are `health`, `tools/list`, and `tools/call`. |
 | `tool` | MCP tool name for `tools/call`. |
 | `arguments` | JSON object passed as MCP tool arguments. |
-| `timeout_seconds` | Request timeout for the MCP operation. Defaults to 60 seconds. |
+| `timeout` | Request timeout in seconds. Defaults to `NOETL_MCP_REQUEST_TIMEOUT_SECONDS`, else 60. |
 
 ## Returned Shape
 

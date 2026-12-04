@@ -1,11 +1,27 @@
-# Snowflake ↔ Postgres transfer (quickstart) — current DSL
+# Snowflake ↔ Postgres transfer (quickstart)
 
-current DSL:
-- Use `kind: transfer` (or tool-specific patterns) inside `step.tool`.
-- Handle retry via `task.spec.policy.rules`.
-- Store large intermediate payloads reference-first (ResultRef) and load with `kind: artifact`.
+```yaml
+- step: copy_orders
+  tool:
+    kind: transfer
+    source:
+      type: snowflake
+      auth: sf_prod
+      query: "SELECT id, total FROM orders"
+    target:
+      type: postgres
+      auth: pg_app
+      table: orders_copy
+    mode: append
+  next:
+    arcs:
+      - step: end
+```
+
+- `kind: snowflake_transfer` is accepted by the server but no worker runs it; use
+  `kind: transfer`.
+- `source.auth` and `target.auth` are resolved separately.
+- To retry, put the call in a tool list with `spec.policy.rules`.
 
 ## See also
-- Transfer tool: `documentation/docs/reference/tools/transfer.md`
-- Snowflake tool: `documentation/docs/reference/tools/snowflake.md`
-- Postgres tool: `documentation/docs/reference/tools/postgres.md`
+- [Transfer tool](/docs/reference/tools/transfer)

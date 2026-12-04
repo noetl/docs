@@ -1,7 +1,9 @@
-# Container tool (playbook authoring) — current DSL
+# Container tool (playbook authoring)
 
-Use `kind: container` tasks inside `step.tool` to run scripts in a Kubernetes Job (runtime-defined).
+Use `kind: container` in `step.tool` to start a Kubernetes Job. The worker returns at
+once; the step completes when the Job ends (reported by `noetl-k8s-watcher`, or by the
+worker's own poll when `NOETL_CONTAINER_COMPLETION_POLL=true`).
 
 ## See also
-- Container tool: `documentation/docs/reference/tools/container.md`
-- Script loading / script jobs: `documentation/docs/reference/script_execution_v2.md`
+- [Container tool reference](/docs/reference/tools/container)
+- [Script tool](/docs/features/tools/script)

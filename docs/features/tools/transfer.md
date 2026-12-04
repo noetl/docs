@@ -8,8 +8,10 @@ The Transfer tool enables data movement between:
 - PostgreSQL ↔ PostgreSQL
 - HTTP API → PostgreSQL
 - DuckDB ↔ PostgreSQL
-- Snowflake → PostgreSQL (planned)
-- PostgreSQL → Snowflake (planned)
+- Snowflake → PostgreSQL
+- PostgreSQL → Snowflake
+
+Any other pair fails the step. Field reference: [Transfer tool](/docs/reference/tools/transfer).
 
 ## Features
 
@@ -58,7 +60,7 @@ tool:
 |------|-------------|
 | `append` | Add rows to existing data (default) |
 | `replace` | Truncate target table before insert |
-| `upsert` | Insert or update based on primary key |
+| `upsert` | Accepted, but in this version (noetl-tools 4.7.1) it writes like `append` |
 
 ## Examples
 
@@ -72,14 +74,14 @@ workflow:
       kind: transfer
       source:
         type: postgres
-        connection: "postgres://user:pass@source-db:5432/app"
+        auth: pg_source   # credential alias of type postgres
         query: |
           SELECT id, email, name, created_at
           FROM users
           WHERE updated_at > NOW() - INTERVAL '1 day'
       target:
         type: postgres
-        connection: "postgres://user:pass@target-db:5432/warehouse"
+        auth: pg_warehouse
         table: users_replica
       chunk_size: 500
       mode: append
@@ -98,13 +100,13 @@ workflow:
         url: "https://api.example.com/v1/products"
         method: GET
         headers:
-          Authorization: "Bearer {{ secrets.API_TOKEN }}"
+          Authorization: "Bearer {{ keychain.example_api.api_key }}"  # keychain entry declared in the playbook
           Accept: "application/json"
         data_path: "data.items"  # Extract from nested response
         query: ""  # Not used for HTTP
       target:
         type: postgres
-        connection: "{{ vars.POSTGRES_URL }}"
+        auth: pg_warehouse
         table: products
         mapping:
           product_id: "id"
@@ -135,7 +137,7 @@ workflow:
           GROUP BY date, category
       target:
         type: postgres
-        connection: "{{ vars.WAREHOUSE_URL }}"
+        auth: pg_warehouse
         table: daily_revenue
       mode: replace
 ```
@@ -150,7 +152,7 @@ workflow:
       kind: transfer
       source:
         type: postgres
-        connection: "{{ vars.POSTGRES_URL }}"
+        auth: pg_warehouse
         query: "SELECT * FROM large_table WHERE date >= '2024-01-01'"
       target:
         type: duckdb
@@ -174,7 +176,7 @@ workflow:
         query: ""
       target:
         type: postgres
-        connection: "{{ vars.POSTGRES_URL }}"
+        auth: pg_warehouse
         table: customer_import
         mapping:
           # target_column: source_field
@@ -195,7 +197,7 @@ workflow:
 | Field | Type | Required | Description |
 |-------|------|----------|-------------|
 | `type` | string | Yes | `postgres` |
-| `connection` | string | Yes | PostgreSQL connection string |
+| `auth` or `connection` | string | Yes | Credential alias (type `postgres`), or a connection string |
 | `query` | string | Yes | SQL query to fetch data |
 
 #### DuckDB Source
@@ -223,7 +225,7 @@ workflow:
 | Field | Type | Required | Description |
 |-------|------|----------|-------------|
 | `type` | string | Yes | `postgres` |
-| `connection` | string | Yes | PostgreSQL connection string |
+| `auth` or `connection` | string | Yes | Credential alias (type `postgres`), or a connection string |
 | `table` | string | Yes | Target table name |
 | `mapping` | map | No | Column mapping (target: source) |
 

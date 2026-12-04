@@ -1,6 +1,6 @@
-# DuckDB tool (playbook authoring) — current DSL
+# DuckDB tool (playbook authoring)
 
-Use `kind: duckdb` tasks inside `step.tool`.
+Use `kind: duckdb` in `step.tool`. The SQL goes in `query` (or `command`).
 
 ## See also
-- DuckDB tool: `documentation/docs/reference/tools/duckdb.md`
+- [DuckDB tool reference](/docs/reference/tools/duckdb)

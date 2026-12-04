@@ -1,6 +1,6 @@
 # HTTP Tool
 
-Call HTTP endpoints with optional auth and retries.
+Call HTTP endpoints, with optional auth.
 
 ## Basic Usage
 
@@ -10,9 +10,17 @@ Call HTTP endpoints with optional auth and retries.
     kind: http
     method: GET
     url: "https://api.example.com/v1/health"
+  next:
+    arcs:
+      - step: end
 ```
 
 ## Notes
 
-- Use `headers`, `params`, and `body` to control requests.
-- For pagination, use the `loop.pagination` block.
+- `headers`, `params`, `json`, `form` and `body` shape the request; `timeout_seconds`
+  defaults to 30.
+- The result is `{status_code, headers, data, body}`, so a response field is
+  `{{ fetch.data.<field> }}` in a later step.
+- Retries are policy rules in a tool list; there is no `retry:` field. Pagination uses a
+  tool list with `do: jump`; there is no `loop.pagination` block.
+- Full field list: [HTTP tool reference](/docs/reference/tools/http).

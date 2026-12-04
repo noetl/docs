@@ -1,12 +1,12 @@
-# HTTP tool (playbook authoring) — current DSL
+# HTTP tool (playbook authoring)
 
-This page previously documented legacy HTTP plugin shapes (`tool: http`, `endpoint`, `case`, `sink`).
+This page once described an older HTTP plugin shape (`tool: http`, `endpoint`, `case`,
+`sink`). None of those keys exists now.
 
-current DSL uses HTTP as a **tool task** (`kind: http`) inside `step.tool`, with:
-- retry/polling/pagination via `task.spec.policy.rules`
-- routing via `step.next.arcs[]`
+Use `kind: http` in `step.tool`, with `url`. Retries are policy rules on an item of a tool
+list; routing is `step.next.arcs[]`.
 
 ## See also
-- standard HTTP tool: `documentation/docs/reference/tools/http.md`
-- Loop iteration: `documentation/docs/reference/iterator_v3.md`
-- Retry: `documentation/docs/reference/retry_mechanism.md`
+- [HTTP tool reference](/docs/reference/tools/http)
+- [Policy rules](/docs/reference/tools/#policy-rules)
+- [Pagination patterns](/docs/examples/pagination/pagination-patterns)

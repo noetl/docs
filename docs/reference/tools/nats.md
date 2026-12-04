@@ -1,68 +1,53 @@
 ---
 sidebar_position: 9
 title: NATS Tool
-description: Interact with NATS JetStream and K/V Store as pipeline tasks
+description: Operations and fields for kind nats (KV, Object Store, JetStream)
 ---
 
 # NATS Tool
 
-The `nats` tool provides access to NATS JetStream and Key/Value store
-operations for caching, messaging, and lightweight state.
+`kind: nats` runs one NATS operation. Source: `noetl-tools/src/tools/nats.rs` (4.7.1).
 
-:::warning[Object Store operations are deprecated]
-`operation: object_put` / `object_get` targeted the NATS JetStream
-Object Store tier, which was removed from TempStore in phase 0 of the
-[RisingWave alignment](../../features/noetl_storage_and_streaming_alignment.md).
-The standalone `nats object_*` operations are scheduled for removal in
-phase 1. Migrate to the `s3` tool (S3-compatible object store via `NOETL_S3_ENDPOINT`) or
-the new `disk` storage tier.
-:::
-
-Standard reminders:
-- No step-level `case`/`eval`/`expr`. Use `when` in task policy and router arcs.
-- Use `task.spec.policy.rules` for retry/fail/jump/break/continue.
-
----
-
-## Basic usage
+## Example
 
 ```yaml
-- step: cache_value
+- step: cache_session
   tool:
-    - put:
-        kind: nats
-        auth: nats_credential
-        operation: kv_put
-        bucket: sessions
-        key: "{{ workload.session_id }}"
-        value:
-          user_id: "{{ workload.user_id }}"
-          expires_at: "{{ workload.expires_at }}"
-        spec:
-          policy:
-            rules:
-              - when: "{{ outcome.status == 'error' }}"
-                then: { do: fail }
-              - else:
-                  then: { do: break }
+    kind: nats
+    auth: nats_main
+    operation: kv_put
+    bucket: sessions
+    key: "{{ workload.session_id }}"
+    value:
+      user_id: "{{ workload.user_id }}"
+  next:
+    arcs:
+      - step: end
 ```
 
----
+## Operations
 
-## Operations (selection)
+| Group | Operations |
+|---|---|
+| Key/value | `kv_get`, `kv_put` (with `ttl`), `kv_delete`, `kv_keys`, `kv_purge` |
+| Object store | `object_get`, `object_put`, `object_delete`, `object_list`, `object_info` |
+| JetStream | `js_publish`, `js_consume`, `js_get_msg`, `js_stream_info` |
 
-K/V store:
-- `kv_get`, `kv_put`, `kv_delete`, `kv_keys`, `kv_purge`
+Any other `operation` fails with the list above.
 
-Object store:
-- `object_get`, `object_put`, `object_delete`, `object_list`, `object_info`
+`js_consume` is a bounded pull. It fetches up to `batch` messages from the durable
+`consumer`, waits at most `timeout_ms` (capped at 5000), and returns what it got, which
+may be an empty list. There are no long-lived subscriptions; use `kind: subscription` or a
+scheduled playbook for a feed.
 
-JetStream:
-- `js_publish`, `js_get_msg`, `js_stream_info`
+## Fields
 
-Operation inputs are tool-specific (bucket/key/value/name/subject/etc).
+| Field | Used by |
+|---|---|
+| `url`, `user`, `password`, `token` | connection; or `auth: <alias>` with a `nats` credential |
+| `operation` | all; required |
+| `bucket`, `key`, `value`, `ttl`, `pattern` | key/value |
+| `name`, `data`, `encoding`, `description` | object store |
+| `stream`, `subject`, `headers`, `seq`, `last`, `consumer`, `batch`, `timeout_ms`, `ack` | JetStream |
 
----
-
-## See also
-- Auth & keychain: `documentation/docs/reference/auth_and_keychain_reference.md`
+The object store operations still work in this version. There is no `s3` tool kind.

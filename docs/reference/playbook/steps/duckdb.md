@@ -1,6 +1,6 @@
-# DuckDB in steps — current DSL
+# DuckDB in steps
 
-current DSL has no `tool: duckdb` step type. Use a DuckDB **tool task** (`kind: duckdb`) inside `step.tool`.
+Use `kind: duckdb` in `step.tool`, with the SQL in `query` (or `command`).
 
 ## See also
-- DuckDB tool: `documentation/docs/reference/tools/duckdb.md`
+- [DuckDB tool](/docs/reference/tools/duckdb)

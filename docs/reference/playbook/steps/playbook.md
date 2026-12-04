@@ -1,30 +1,30 @@
-# Playbook composition in steps — current DSL
+# Playbook composition in steps
 
-If your runtime supports composition, invoke a nested playbook as a **tool task** (`kind: playbook`) inside a step pipeline.
-
-The nested execution behaves like any other task:
-- the worker produces an `outcome`
-- task policy decides retry/fail/continue
-- server routing (`next.arcs`) decides subsequent steps
-
-Example (shape only; tool fields are runtime-defined):
+`kind: playbook` starts another playbook from the catalog. Source:
+`noetl-tools/src/tools/playbook.rs` (4.7.1).
 
 ```yaml
 - step: run_child
   tool:
-    - child:
-        kind: playbook
-        path: "catalog/path/to/child"
-        args:
-          user_id: "{{ workload.user_id }}"
-        spec:
-          policy:
-            rules:
-              - when: "{{ outcome.status == 'error' }}"
-                then: { do: fail }
-              - else:
-                  then: { do: break }
+    kind: playbook
+    path: catalog/path/to/child
+    input:
+      user_id: "{{ workload.user_id }}"
+    return_result: true
+    result_step: finish
+  next:
+    arcs:
+      - step: end
 ```
 
+| Field | Meaning |
+|---|---|
+| `path` or `catalog_id` | Which playbook to run. `version` picks a version. |
+| `input` / `args` / `payload` | The child's workload. |
+| (none of the next three) | The step returns at once with the child's `execution_id`. |
+| `return_step: <name>` | Wait for the child and return its status payload. |
+| `return_result: true` | Wait for the child and return its result; `result_step` names the child step whose result to use. |
+| `timeout`, `poll_interval` | Seconds, for the waiting forms. |
+
 ## See also
-- Step spec: `documentation/docs/reference/dsl/step_spec.md`
+- [Tools overview](/docs/reference/tools/)

@@ -1,6 +1,6 @@
-# HTTP in steps — current DSL
+# HTTP in steps
 
-current DSL has no `tool: http` step type. Use an HTTP **tool task** (`kind: http`) inside `step.tool`.
+Use `kind: http` in `step.tool`. To retry, put the call in a tool list and add a policy:
 
 ```yaml
 - step: call_api
@@ -12,15 +12,22 @@ current DSL has no `tool: http` step type. Use an HTTP **tool task** (`kind: htt
         spec:
           policy:
             rules:
-              - when: "{{ outcome.status == 'error' and outcome.http.status in [429,500,502,503,504] }}"
+              - when: "{{ output.status == 'error' and output.data.status_code in [429, 500, 502, 503, 504] }}"
                 then: { do: retry, attempts: 5, backoff: exponential, delay: 2 }
-              - when: "{{ outcome.status == 'error' }}"
+              - when: "{{ output.status == 'error' }}"
                 then: { do: fail }
               - else:
                   then: { do: break }
+  next:
+    arcs:
+      - step: end
 ```
 
+Inside a policy, `output.data` is the tool's whole result, so the HTTP status is
+`output.data.status_code` and a body field is `output.data.data.<field>`. There is no
+`outcome` variable.
+
 ## See also
-- standard HTTP tool: `documentation/docs/reference/tools/http.md`
-- Retry semantics: `documentation/docs/reference/retry_mechanism.md`
-- Pagination pattern: `documentation/docs/reference/pagination_v2.md`
+- [HTTP tool](/docs/reference/tools/http)
+- [Policy rules](/docs/reference/tools/#policy-rules)
+- [Pagination patterns](/docs/examples/pagination/pagination-patterns)

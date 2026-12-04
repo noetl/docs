@@ -1,6 +1,6 @@
-# Postgres tool (playbook authoring) — current DSL
+# Postgres tool (playbook authoring)
 
-Use `kind: postgres` tasks inside `step.tool`.
+Use `kind: postgres` in `step.tool`. Use `auth: <postgres credential>` and put the SQL in `query` (or `command`).
 
 ## See also
-- standard Postgres tool: `documentation/docs/reference/tools/postgres.md`
+- [Postgres tool reference](/docs/reference/tools/postgres)

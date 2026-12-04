@@ -1,50 +1,23 @@
 ---
 sidebar_position: 7
-title: GCS Tool 
-description: Upload local files to Google Cloud Storage as pipeline tasks 
+title: GCS Tool
+description: kind gcs is accepted by the server but no worker runs it
 ---
 
-# GCS Tool 
+# GCS Tool
 
-The `gcs` tool uploads a local file to Google Cloud Storage (`gs://...`).
+:::warning[No worker runs this kind]
+The server accepts `kind: gcs` (it is in `enabled_tool_kinds`), but noetl/worker v6.19.2
+has no `gcs` tool registered. A step with `kind: gcs` registers and starts, then fails on
+the worker with `Tool not found: gcs`. Checked against `create_default_registry()` in
+noetl-tools 4.7.1 and `worker/src/executor/command.rs`.
+:::
 
-> Note: this tool is for explicit file uploads. For **reference-first** step outputs (ResultRef), see `documentation/docs/reference/result_storage.md`.
+To work with Google Cloud Storage today:
 
----
-
-## Basic usage
-
-```yaml
-- step: upload_file
-  tool:
-    - upload:
-        kind: gcs
-        source: "/tmp/output.csv"
-        destination: "gs://my-bucket/data/output.csv"
-        credential: gcp_service_account
-        spec:
-          policy:
-            rules:
-              - when: "{{ outcome.status == 'error' }}"
-                then: { do: fail }
-              - else:
-                  then: { do: break }
-```
-
----
-
-## Common fields
-
-| Field | Type | Meaning |
-|---|---|---|
-| `source` | string | Local file path |
-| `destination` | string | GCS URI (`gs://bucket/path`) |
-| `credential` | string | Credential/keychain reference name |
-| `content_type` | string | Optional MIME type |
-| `metadata` | mapping | Optional object metadata |
-
----
-
-## See also
-- Result storage (reference-first): `documentation/docs/reference/result_storage.md`
-- Auth & keychain: `documentation/docs/reference/auth_and_keychain_reference.md`
+- **Read a script from GCS:** use `kind: python` with `script: {uri: gs://…, source: {type: gcs}}`
+  ([Python tool](/docs/reference/tools/python)), or `kind: script` ([Script tool](/docs/features/tools/script)).
+- **Read or write objects from SQL:** use `kind: duckdb` with the `httpfs` extension.
+- **Call the GCS JSON API:** use `kind: http` with `auth: { type: gcp_adc }`.
+- **Store a large step result:** the worker's result store does this on its own when the
+  server's object store is GCS.

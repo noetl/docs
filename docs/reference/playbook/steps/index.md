@@ -1,20 +1,23 @@
-# Step patterns (overview) — current DSL
+# Step patterns (overview)
 
-current DSL does **not** have step “types” (no `type: http|python|iterator|...`).
+A step has no `type:`. What it does depends on its `tool.kind`. A step is built from:
 
-Steps are built from:
-- `spec` (including `spec.policy.admit` admission)
-- optional `loop` (`in` + `iterator` + `loop.spec`)
-- `tool` (ordered pipeline of labeled tasks with `kind:`)
-- `next` (router: `next.spec` + `next.arcs[]`)
+- `tool`: one tool (`kind: ...`) or a tool list, which runs as a `task_sequence` on one
+  worker;
+- `when`: a guard; the step is skipped when it renders false;
+- `loop`: optional fan-out over `in`, with `iterator` naming the item and
+  `spec.mode` (`sequential`, `parallel` or `cursor`);
+- `set`: values written after the step (for example `ctx.total: "{{ output.data.n }}"`);
+- `next`: the routing (`next.arcs[]` with optional `when`, and `next.spec.mode`).
 
-This folder is now a set of pointers to the current DSL pages:
-- HTTP: `documentation/docs/reference/tools/http.md`
-- Python: `documentation/docs/reference/tools/python.md`
-- Postgres: `documentation/docs/reference/tools/postgres.md`
-- DuckDB: `documentation/docs/reference/tools/duckdb.md`
-- Snowflake: `documentation/docs/reference/tools/snowflake.md`
-- Loops: `documentation/docs/reference/iterator_v3.md`
-- Retry: `documentation/docs/reference/retry_mechanism.md`
-- Storage: `documentation/docs/reference/result_storage.md`
-- Step spec: `documentation/docs/reference/dsl/step_spec.md`
+There is no `spec.policy.admit`, no step-level `retry:`, `sink:` or `case:`. The full key
+list is in the [DSL reference](/docs/reference/dsl/).
+
+Tools:
+
+- [HTTP](/docs/reference/tools/http), [Postgres](/docs/reference/tools/postgres),
+  [Python](/docs/reference/tools/python), [DuckDB](/docs/reference/tools/duckdb),
+  [Snowflake](/docs/reference/tools/snowflake), and the rest in the
+  [Tools overview](/docs/reference/tools/).
+- Retries: [policy rules](/docs/reference/tools/#policy-rules), which run only in a tool
+  list.

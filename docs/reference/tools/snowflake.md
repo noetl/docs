@@ -1,57 +1,40 @@
 ---
-sidebar_position: 5
-title: Snowflake Tool 
-description: Execute SQL against Snowflake as pipeline tasks 
+sidebar_position: 8
+title: Snowflake Tool
+description: Fields and credentials for kind snowflake, as the worker runs it today
 ---
 
-# Snowflake Tool 
+# Snowflake Tool
 
-The `snowflake` tool executes SQL statements against Snowflake.
+`kind: snowflake` runs SQL through the Snowflake SQL REST API. Source:
+`noetl-tools/src/tools/snowflake.rs` (4.7.1).
 
-Standard reminders:
-- Use `task.spec.policy.rules` for retry/fail/jump/break.
-- Prefer reference-first results for large outputs.
-
----
-
-## Basic usage
+## Example
 
 ```yaml
-- step: query_warehouse
+- step: count_orders
   tool:
-    - q:
-        kind: snowflake
-        command: "SELECT current_user(), current_warehouse()"
-        auth:
-          source: credential
-          key: snowflake_prod
-          service: snowflake
-        spec:
-          policy:
-            rules:
-              - when: "{{ outcome.status == 'error' }}"
-                then: { do: fail }
-              - else:
-                  then: { do: break }
+    kind: snowflake
+    auth: sf_prod
+    command: "SELECT count(*) AS n FROM orders"
+  next:
+    arcs:
+      - step: end
 ```
 
----
+## Fields
 
-## Command sources
+| Field | Meaning |
+|---|---|
+| `command` | One SQL statement. |
+| `commands` | A list of statements. |
+| `command_b64` (or `commands_b64`) | Base64-encoded SQL. |
+| `auth` | Credential alias of type `snowflake`. It fills the connection fields below from `sf_*` keys (or plain keys). |
+| `account`, `user` | Required, from the credential or set here. |
+| `password`, or `private_key` (+ `private_key_passphrase`, `public_key`) | Password auth, or key-pair (JWT) auth. |
+| `warehouse` | Default `COMPUTE_WH`. |
+| `database`, `role` | Optional. |
+| `schema` | Default `PUBLIC`. |
 
-Snowflake accepts SQL via:
-- `command` / `commands` (plain text)
-- `command_b64` / `commands_b64` (base64; recommended for transport)
-
----
-
-## Transfers
-
-For bulk movement between Snowflake and Postgres, prefer `kind: transfer`:
-- `documentation/docs/reference/tools/transfer.md`
-
----
-
-## See also
-- Auth & keychain: `documentation/docs/reference/auth_and_keychain_reference.md`
-- Retry semantics: `documentation/docs/reference/retry_mechanism.md`
+Fields set on the tool win over the credential's values. `{{ secrets.* }}` is not a
+template variable; put credentials in a keychain entry or a credential and use `auth:`.
