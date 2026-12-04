@@ -191,9 +191,9 @@ noetl status 12345
 
 ## OpenAPI Documentation
 
-Interactive API documentation is available at:
-- Swagger UI: `http://localhost:8082/docs`
-- ReDoc: `http://localhost:8082/redoc`
+The Rust server (v3.165.5) does not serve Swagger UI or ReDoc; `/docs` and `/redoc` were routes of
+the retired Python (FastAPI) server. The route table is in `src/main.rs` in
+[noetl/server](https://github.com/noetl/server).
 
 ## See Also
 
