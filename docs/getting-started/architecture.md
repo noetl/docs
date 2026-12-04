@@ -174,9 +174,15 @@ How these reach the graph depends on the mode:
 The subgraph fix in the same release makes `graph.subgraph` keep a seed's
 depth when another seed also reaches it.
 
-noetl-server 3.156.2 embeds ehgraph `f200516`, which includes all of this.
-The on-disk store format is unchanged, so a server rollback still opens the
-graph.
+noetl-server has embedded ehgraph `f200516`, which includes all of this, since
+v3.156.2, and still does at v3.165.5. ehgraph has no release tag yet. The
+on-disk store format is unchanged, so a server rollback still opens the graph.
+
+**Status.** The embedded graph is off by default, and no server code reads it
+yet: nothing in the server calls `graph.query`, `graph.neighbors`, `graph.path`
+or `graph.cypher`. The instance registry can write the `topology` namespace
+when `NOETL_EHGRAPH_TOPOLOGY_WRITER=true`. ehgraph is a read model and never
+authoritative. See the [ehgraph section](/docs/ehgraph/).
 
 **Supported subset.** The supported Cypher subset, the gap table and the
 openCypher TCK results are in the ehgraph
