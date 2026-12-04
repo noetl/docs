@@ -241,7 +241,7 @@ If you use a new port, add it to the Gateway CORS settings before testing.
 
 ## GKE Deployment URLs
 
-This round deployed the GKE stack with:
+An earlier deployment round used the images below. They are kept as a historical record. The current releases are noetl/server v3.165.5, noetl/worker v6.19.2, noetl/gateway v3.22.2 and noetl/gui v1.12.2.
 
 - NoETL image: `ghcr.io/noetl/noetl:v2.35.9`
 - Gateway image: `ghcr.io/noetl/gateway:v2.10.0`

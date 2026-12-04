@@ -9,7 +9,7 @@ description: NoETL Gateway - API gateway for authentication and GraphQL proxy
 The NoETL Gateway is a Rust-based API gateway that provides authentication, authorization, GraphQL compatibility, and authenticated REST proxy access to the NoETL platform.
 
 :::info[Source Code]
-For development documentation, local setup, and code details, see the [Gateway Crate README](https://github.com/noetl/noetl/blob/master/crates/gateway/README.md).
+The gateway is its own repository, [noetl/gateway](https://github.com/noetl/gateway) (crate `noetl-gateway`; these pages were checked against v3.22.2). Its `docs/` folder covers guest sessions, auth providers, user playbook limits and scoped applications.
 :::
 
 ## Architecture
@@ -22,7 +22,7 @@ For development documentation, local setup, and code details, see the [Gateway C
        │                                    │    │                │
        │                                    ▼    │                ▼
        │                           ┌────────────┐│         ┌─────────────┐
-       │                           │  NATS K/V  ││         │  PostgreSQL │
+       │                           │  EHDB KV   ││         │  PostgreSQL │
        │                           │ (sessions) ││         │   (auth)    │
        └───────────────────────────┴────────────┘│         └─────────────┘
               (Authentication)                   │
@@ -34,30 +34,33 @@ For development documentation, local setup, and code details, see the [Gateway C
                                └─────────────┘
 ```
 
-### Session Caching with NATS K/V
+### Session Caching
 
-The Gateway uses NATS K/V as a fast session cache to avoid calling NoETL playbooks for every authenticated request:
+The gateway caches sessions in EHDB KV, reached through the events writer's KV face
+(`NOETL_KV_ADDR`, bucket `sessions`, TTL 300 s by default). NATS is no longer used
+(`NATS-REMOVAL.md`; `src/session_cache.rs`):
 
 ```
-Gateway Request → Check NATS K/V → Cache Hit? → Use cached session (sub-ms)
-                                 → Cache Miss? → Call playbook → Refresh cache
+Gateway Request → Check KV cache → Hit?  → Use cached session
+                                 → Miss? → Validate → Gateway writes the cache
 ```
 
-**Benefits:**
-- Sub-millisecond session lookups from NATS K/V
-- Reduced load on NoETL server and PostgreSQL
-- PostgreSQL remains source of truth for session data
-- Automatic cache refresh via playbooks
+On a miss the gateway validates the token by running the `auth0_validate_session` playbook,
+which is the default (`GATEWAY_SESSION_VALIDATE_VIA_PLAYBOOK`). With `NOETL_AUTH_SYNC=true`
+it uses the server's synchronous fast path, `POST /api/auth/session/validate`, instead.
+Either way the **gateway** writes the result into the cache (`resolve_session_cache_or_db`,
+`src/auth/mod.rs`). PostgreSQL stays the source of truth.
 
 ## Key Features
 
 - **Auth0 Integration**: OAuth2/OIDC authentication via Auth0 Universal Login
-- **Session Caching**: Fast session lookups via NATS K/V cache
+- **Session Caching**: Session lookups from an EHDB KV cache
 - **Session Management**: Session tokens managed via NoETL playbooks (PostgreSQL source of truth)
 - **GraphQL Compatibility**: Authenticated `executePlaybook` and proxy helpers for clients that prefer GraphQL
 - **REST Proxy**: Canonical `/noetl/*` forwarding to NoETL server `/api/*`
 - **CORS Support**: Configurable cross-origin resource sharing
-- **Stateless Design**: No direct database connections
+- **No direct database connections**: sessions and permissions are resolved through NoETL (playbooks or the server's auth API)
+- **Live updates**: SSE on `/events`, fed by the events writer (`NOETL_EVENT_FEED_ADDR`)
 
 ## Agent and MCP Execution
 
@@ -91,6 +94,10 @@ Gateway's typed GraphQL `executePlaybook` mutation also accepts `resourceKind`; 
 | `/api/auth/validate` | POST | Validate session |
 | `/api/auth/check-access` | POST | Check playbook permissions |
 | `/api/runtime/contract` | GET | Gateway route and execution contract |
+| `/api/auth/logout` | POST | End a session |
+| `/api/auth/providers/{provider}/{action}` | POST | Sign in through a configured auth provider (`GATEWAY_AUTH_PROVIDERS`) |
+| `/api/auth/guest` | POST | Mint a guest session (only when guest sessions are configured) |
+| `/noetl/api/dsl/{version,schema,tools,validate}` | GET/POST | Public DSL endpoints (only when `GATEWAY_PUBLIC_DSL` is on) |
 
 ### Protected Endpoints (Require Authentication)
 
@@ -99,6 +106,8 @@ Gateway's typed GraphQL `executePlaybook` mutation also accepts `resourceKind`; 
 | `/graphql` | POST | Execute playbooks via GraphQL |
 | `/graphql` | GET | GraphiQL playground |
 | `/noetl/{path}` | GET/POST/PUT/DELETE/PATCH | Proxy to NoETL server API |
+| `/noetl/mcp`, `/noetl/mcp/{server}` | POST | MCP proxy (when `GATEWAY_MCP_PROXY` is on) |
+| `/noetl/agents`, `/noetl/agents/send`, … | GET/POST | Agents proxy (when `GATEWAY_AGENTS_PROXY` is on) |
 
 ### Real-time Callbacks (SSE)
 
@@ -107,6 +116,9 @@ Gateway's typed GraphQL `executePlaybook` mutation also accepts `resourceKind`; 
 | `/events` | GET | SSE connection for real-time playbook results |
 | `/api/internal/callback/async` | POST | Worker callback for async results |
 | `/api/internal/progress` | POST | Worker progress updates |
+
+Also served: `/metrics`, `/ingress/{listener}` (push ingress, needs `NOETL_INTERNAL_API_TOKEN`)
+and `/sharding/preview` (`src/main.rs`).
 
 ## Documentation
 
@@ -135,14 +147,14 @@ noetl run automation/iap/gcp/deploy_gke_stack.yaml \
 ### Local Development
 
 ```bash
-# Run gateway locally
-cd crates/gateway
-cargo run
-
-# Environment variables
+# In a checkout of github.com/noetl/gateway
 export ROUTER_PORT=8090
 export NOETL_BASE_URL=http://localhost:8082
 export CORS_ALLOWED_ORIGINS=http://localhost:3000
+# required: the events writer's KV and SSE faces (startup fails if empty)
+export NOETL_KV_ADDR=localhost:9107
+export NOETL_EVENT_FEED_ADDR=localhost:9105
+cargo run
 ```
 
 ### Test with Port Forward
@@ -157,7 +169,7 @@ curl http://localhost:8091/health
 
 ## Related Resources
 
-- **Source Code**: [`crates/gateway/`](https://github.com/noetl/noetl/tree/master/crates/gateway)
-- **Helm Chart**: [`automation/helm/gateway/`](https://github.com/noetl/noetl/tree/master/automation/helm/gateway)
-- **UI Fixtures**: [`tests/fixtures/gateway_ui/`](https://github.com/noetl/noetl/tree/master/tests/fixtures/gateway_ui)
-- **Auth Playbooks**: [`tests/fixtures/playbooks/api_integration/auth0/`](https://github.com/noetl/noetl/tree/master/tests/fixtures/playbooks/api_integration/auth0)
+- **Source Code**: [noetl/gateway](https://github.com/noetl/gateway)
+- **Helm Chart**: [`automation/helm/gateway/` in noetl/ops](https://github.com/noetl/ops/tree/main/automation/helm/gateway) (lags the gateway; see the [Deployment Guide](./deployment-guide#helm-chart-configuration))
+- **UI Fixtures**: [`fixtures/gateway_ui/` in noetl/e2e](https://github.com/noetl/e2e/tree/main/fixtures/gateway_ui)
+- **Auth Playbooks**: [`fixtures/playbooks/api_integration/auth0/` in noetl/e2e](https://github.com/noetl/e2e/tree/main/fixtures/playbooks/api_integration/auth0)

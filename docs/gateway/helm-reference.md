@@ -9,7 +9,16 @@ description: Gateway Helm chart configuration and values reference
 Complete reference for the NoETL Gateway Helm chart configuration.
 
 :::info[Chart Source]
-The Helm chart is located at [`automation/helm/gateway/`](https://github.com/noetl/noetl/tree/master/automation/helm/gateway).
+The Helm chart is in noetl/ops at [`automation/helm/gateway/`](https://github.com/noetl/ops/tree/main/automation/helm/gateway). This page was checked against ops `7695b1b` and gateway v3.22.2.
+:::
+
+:::caution[The chart does not set the gateway's required variables]
+Gateway v3.22.2 refuses to start without `NOETL_KV_ADDR` and `NOETL_EVENT_FEED_ADDR`
+(the events writer's KV and SSE faces). The chart sets neither. The ops playbook
+`automation/ehdb/ehdb_runtime.yaml` adds both to the deployment after install, and the
+plain manifest `ci/manifests/gateway/deployment.yaml` sets them itself. If you install the
+chart on its own, add them yourself (for example with `kubectl set env`). The chart still
+sets `NATS_URL` and `NATS_UPDATES_SUBJECT_PREFIX`. The gateway ignores both.
 :::
 
 ## Chart Location
@@ -21,7 +30,8 @@ automation/helm/gateway/
 └── templates/
     ├── deployment.yaml
     ├── service.yaml
-    └── ingress.yaml
+    ├── ingress.yaml
+    └── _ehdb.tpl        # EHDB control-plane env, off unless ehdb.enabled
 ```
 
 ## Installation
@@ -53,7 +63,7 @@ The Kubernetes namespace where gateway resources are deployed.
 image:
   repository: ""              # Container image repository (required)
   tag: "latest"               # Image tag
-  pullPolicy: IfNotPresent    # Image pull policy
+  pullPolicy: Always          # chart default
 ```
 
 **Examples:**
@@ -146,8 +156,14 @@ env:
   noetlBaseUrl: "http://noetl.noetl.svc.cluster.local:8082"
   rustLog: "info,gateway=debug"
   corsAllowedOrigins: "http://localhost:8080,http://localhost:8090"
-  natsUrl: "nats://nats.nats.svc.cluster.local:4222"
-  natsUpdatesSubjectPrefix: "playbooks.executions."
+  natsUpdatesSubjectPrefix: "noetl.events."   # rendered as NATS_UPDATES_SUBJECT_PREFIX; ignored
+  authPlaybookTimeoutSecs: "12"
+  publicUrl: ""
+  authBypass: "true"
+  auth0Domain: ""
+  auth0ClientId: ""
+  auth0RedirectUri: ""
+  auth0Audience: ""
 ```
 
 | Variable | Description | Required |
@@ -156,8 +172,12 @@ env:
 | `noetlBaseUrl` | NoETL server URL | Yes |
 | `rustLog` | Rust logging configuration | No |
 | `corsAllowedOrigins` | Comma-separated CORS origins | Yes |
-| `natsUrl` | NATS server URL | No |
-| `natsUpdatesSubjectPrefix` | NATS subject prefix | No |
+| `natsUrl`, `natsUpdatesSubjectPrefix` | Rendered as `NATS_URL` / `NATS_UPDATES_SUBJECT_PREFIX`; the gateway no longer reads them | No |
+| `authPlaybookTimeoutSecs` | `AUTH_PLAYBOOK_TIMEOUT_SECS` | No |
+| `publicUrl` | `GATEWAY_PUBLIC_URL` (only if set) | No |
+| `authBypass` | `GATEWAY_AUTH_BYPASS` (only if set). **`"true"` accepts any token and treats the caller as admin** (`src/auth/middleware.rs`, `src/authorization.rs`). The chart's `values.yaml` default is `"true"`, so set it to `""` for anything reachable from outside | No |
+| `auth0Domain`, `auth0ClientId`, `auth0RedirectUri`, `auth0Audience` | `GATEWAY_AUTH0_*`, informational, shown in `/api/runtime/contract` | No |
+| `ehdb.enabled` | Adds EHDB control-plane env (`_ehdb.tpl`) | No (default `false`) |
 
 **CORS Origins Examples:**
 ```yaml

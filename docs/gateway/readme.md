@@ -38,40 +38,48 @@ For deployment and operations documentation, see:
 - Business logic or data processing
 - Static file serving (UI served separately from `tests/fixtures/gateway_ui/`)
 
-## Session Caching with NATS K/V
+## Session Caching
 
-The Gateway uses NATS JetStream K/V as a fast session cache for authentication:
+Checked against noetl/gateway v3.22.2. The session cache is **EHDB KV**, reached through the
+events writer's KV face (`NOETL_KV_ADDR`). NATS has been removed from the gateway
+(`NATS-REMOVAL.md`, noetl/ai-meta#212). `NOETL_KV_ADDR` is required: the gateway does not
+start without it, so there is no "cache disabled" mode any more.
 
-```
-Login           → Call playbook → Cache session in NATS K/V
-Validate/Auth   → Check NATS K/V → Cache Hit? → Return immediately (no playbook)
-                                 → Cache Miss? → Call playbook → Cache result
-```
+### Cache Flow
 
-**Architecture:**
-- **NATS K/V** (`sessions` bucket): Fast session cache (sub-millisecond lookups, 5 min TTL)
-- **PostgreSQL** (`auth` schema): Source of truth for session data
-- **NoETL Playbooks**: Handle authentication logic on cache miss
+1. A request carries a session token. The gateway looks it up in the `sessions` bucket
+   (`src/session_cache.rs`).
+2. On a hit, the cached session is used.
+3. On a miss, the gateway validates the token. By default it runs the
+   `auth0_validate_session` playbook (`GATEWAY_SESSION_VALIDATE_VIA_PLAYBOOK`, default on).
+   With `NOETL_AUTH_SYNC=true` it calls the server's synchronous fast path,
+   `POST /api/auth/session/validate`, instead.
+4. The **gateway** writes the validated session into the cache (`resolve_session_cache_or_db`,
+   `src/auth/mod.rs`). An invalid token is removed from the cache.
+5. Login (`POST /api/auth/login`) also caches the new session.
 
-**Benefits:**
-- Sub-millisecond session lookups from NATS K/V
-- Reduced load on NoETL server and PostgreSQL
-- Graceful degradation if NATS K/V is unavailable
-- Automatic cache expiration via TTL
+Entries expire after `NOETL_KV_SESSION_TTL_SECS` (default 300). PostgreSQL (`auth` schema)
+stays the source of truth.
 
-**Configuration:**
+:::note
+The `auth0_validate_session` fixture in noetl/e2e still has a `kind: nats` step that writes
+the session to NATS K/V. The gateway no longer reads that cache, so the step has no effect
+on the gateway.
+:::
+
+### Configuration
+
 ```bash
-# NATS connection with JetStream credentials
-export NATS_URL=nats://noetl:noetl@nats.nats.svc.cluster.local:4222
-export NATS_SESSION_BUCKET=sessions           # K/V bucket name (default: sessions)
-export NATS_SESSION_CACHE_TTL_SECS=300        # TTL in seconds (default: 300 = 5 min)
+# required: events writer KV and SSE faces
+export NOETL_KV_ADDR=noetl-cmdbus-writer-0.noetl.svc.cluster.local:9107
+export NOETL_EVENT_FEED_ADDR=noetl-cmdbus-writer-0.noetl.svc.cluster.local:9105
+
+# optional: cache bucket and TTL (defaults shown)
+export NOETL_KV_SESSION_BUCKET=sessions
+export NOETL_KV_SESSION_TTL_SECS=300
 ```
 
-**NATS Server Requirements:**
-- JetStream enabled
-- Account-based auth with `jetstream: enabled` for the connecting user
-
-See [Auth Integration](./auth-integration) for complete setup.
+See the [Deployment Guide](./deployment-guide#environment-variables) for every variable.
 
 ## API Endpoints
 
@@ -98,12 +106,12 @@ All auth endpoints delegate to NoETL server playbooks.
 Rust-based API gateway that accepts GraphQL requests from the UI and translates them into NoETL playbook executions. Features:
 
 - **Async Callbacks**: Real-time playbook results via SSE (Server-Sent Events)
-- **Session Caching**: Sub-millisecond session lookups via NATS K/V
+- **Session Caching**: session lookups from EHDB KV
 - **Proxy Routes**: Authenticated forwarding to NoETL server API
 
 Integrates with:
 - NoETL Server (REST) — default: http://localhost:8082
-- NATS (JetStream) — session cache and callback routing
+- the events writer — KV face (`NOETL_KV_ADDR`, session cache and request store) and SSE face (`NOETL_EVENT_FEED_ADDR`, execution lifecycle feed)
 
 ## GraphQL Schema
 
@@ -123,21 +131,21 @@ The service is configured via environment variables:
 - `ROUTER_PORT` (default: 8090) — HTTP server port
 - `NOETL_BASE_URL` (default: http://localhost:8082) — NoETL REST API base URL
 
-**NATS (Callbacks & Session Cache):**
-- `NATS_URL` (default: nats://127.0.0.1:4222) — NATS server URL with credentials (e.g., `nats://user:pass@host:port`)
-- `NATS_CALLBACK_SUBJECT_PREFIX` (default: noetl.callbacks) — Subject prefix for playbook callbacks
-- `NATS_SESSION_BUCKET` (default: sessions) — K/V bucket name for session cache
-- `NATS_SESSION_CACHE_TTL_SECS` (default: 300) — Session cache TTL in seconds (5 minutes)
-- `NATS_UPDATES_SUBJECT_PREFIX` (default: playbooks.executions.) — Subject prefix for execution updates
+**Events writer (required):**
+- `NOETL_KV_ADDR`: KV face (session cache, request store). Startup fails if empty
+- `NOETL_EVENT_FEED_ADDR`: SSE face (execution lifecycle feed). Startup fails if empty
+- `NOETL_KV_SESSION_BUCKET` (default `sessions`), `NOETL_KV_SESSION_TTL_SECS` (default 300), `NOETL_KV_CALLBACK_ID_PREFIX` (default `noetl.callbacks`)
+
+The `NATS_*` variables are gone. The full list is in the [Deployment Guide](./deployment-guide#environment-variables).
 
 ## Local Development
 
 Requirements:
-- Rust toolchain (stable, 1.83+)
+- Rust toolchain (the repo pins it in `rust-toolchain.toml`)
 
 Run:
 ```bash
-cd crates/gateway
+# in a checkout of github.com/noetl/gateway
 cargo run
 ```
 
@@ -145,21 +153,23 @@ Environment:
 ```bash
 export ROUTER_PORT=8090
 export NOETL_BASE_URL=http://localhost:8082
-export NATS_URL=nats://127.0.0.1:4222
+export NOETL_KV_ADDR=localhost:9107
+export NOETL_EVENT_FEED_ADDR=localhost:9105
 ```
 
 ## Podman
 
 Build:
 ```bash
-podman build -t noetl/gateway:dev -f crates/gateway/Dockerfile .
+podman build -t noetl/gateway:dev -f Dockerfile .   # in the gateway repo
 ```
 
 Run:
 ```bash
 podman run --rm -p 8090:8090 \
   -e NOETL_BASE_URL=http://host.docker.internal:8082 \
-  -e NATS_URL=nats://host.docker.internal:4222 \
+  -e NOETL_KV_ADDR=host.docker.internal:9107 \
+  -e NOETL_EVENT_FEED_ADDR=host.docker.internal:9105 \
   noetl/gateway:dev
 ```
 
@@ -169,7 +179,7 @@ See [dev-commands.md](../development/dev-commands.md) for Kind deployment comman
 
 ## Example: Amadeus AI API Playbook
 
-1. Ensure NoETL server is running at `http://localhost:8082` and NATS at `nats://127.0.0.1:4222`
+1. Ensure NoETL server is running at `http://localhost:8082` and the events writer KV/SSE faces are reachable
 2. Start the gateway: `cargo run` (from crates/gateway)
 3. Open GraphQL Playground at `http://localhost:8090/graphql`
 4. Execute mutation:
@@ -199,7 +209,7 @@ mutation {
   - Start: `POST /noetl/execute` with `{ path|catalog_id, workload, resource_kind: "playbook" }`
   - Rerun: `POST /noetl/executions/{executionId}/rerun` with `{ workload, resource_kind: "playbook" }`
   - Status: `GET /noetl/executions/{executionId}/status`
-- Session caching via NATS K/V provides sub-millisecond lookups
+- Session caching uses EHDB KV through the events writer
 - SSE callbacks enable real-time playbook result delivery to UI clients
 
 Project Links

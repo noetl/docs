@@ -44,7 +44,9 @@ The Gateway provides:
 - **Auth0 Integration**: Handles OAuth2/OIDC authentication via Auth0
 - **Session Management**: Creates and validates session tokens via NoETL playbooks
 - **CORS Support**: Configurable cross-origin resource sharing
-- **GraphQL Proxy**: Proxies authenticated requests to NoETL's GraphQL API
+- **GraphQL**: the gateway's own GraphQL endpoint (`executePlaybook` and proxy helpers)
+- **REST proxy**: `/noetl/*` forwarded to the server's `/api/*`
+- **Live updates**: SSE on `/events`, fed by the events writer (`NOETL_EVENT_FEED_ADDR`)
 
 ## Current Production Configuration
 
@@ -72,11 +74,11 @@ The Gateway provides:
 ### Local Build
 
 ```bash
-# Build in release mode
-cargo build --release -p gateway
+# In a checkout of github.com/noetl/gateway (crate noetl-gateway)
+cargo build --release
 
 # Binary location
-./target/release/gateway
+./target/release/noetl-gateway
 ```
 
 ### Cloud Build (Recommended for GKE)
@@ -101,7 +103,7 @@ This command:
 
 ```bash
 # Build the Podman image
-podman build -f Dockerfile.gateway -t noetl-gateway:latest .
+podman build -f Dockerfile -t noetl-gateway:latest .   # in the gateway repo
 
 # Tag for Artifact Registry
 podman tag noetl-gateway:latest \
@@ -221,6 +223,15 @@ kubectl get svc -n gateway
 
 ## Helm Chart Configuration
 
+:::caution[The chart lags the gateway]
+The chart lives in noetl/ops at `automation/helm/gateway` (paths below are relative to that
+repo). As of ops `7695b1b` it still sets `NATS_URL` and `NATS_UPDATES_SUBJECT_PREFIX`, which
+gateway v3.22.2 ignores. It does **not** set `NOETL_KV_ADDR` or `NOETL_EVENT_FEED_ADDR`,
+which the gateway requires. The ops playbook `automation/ehdb/ehdb_runtime.yaml` sets both on
+the deployment after install. The plain-manifest deployment
+`ci/manifests/gateway/deployment.yaml` sets them directly.
+:::
+
 ### values.yaml Reference
 
 ```yaml
@@ -229,7 +240,7 @@ namespace: gateway
 image:
   repository: ""  # Set during deployment
   tag: "latest"
-  pullPolicy: IfNotPresent
+  pullPolicy: Always
 
 service:
   type: LoadBalancer        # or ClusterIP for internal only
@@ -252,8 +263,7 @@ env:
   noetlBaseUrl: "http://noetl.noetl.svc.cluster.local:8082"
   rustLog: "info,gateway=debug"
   corsAllowedOrigins: "http://localhost:8080,http://localhost:8090,https://your-domain.com"
-  natsUrl: "nats://nats.nats.svc.cluster.local:4222"
-  natsUpdatesSubjectPrefix: "playbooks.executions."
+  natsUpdatesSubjectPrefix: "noetl.events."   # still in the chart; the gateway no longer reads it
 
 resources:
   requests:
@@ -266,32 +276,70 @@ resources:
 
 ### Environment Variables
 
-#### Server Configuration
+Checked against noetl/gateway v3.22.2 (`src/config/gateway_config.rs`, `src/main.rs`).
+Environment variables override the config file named by `GATEWAY_CONFIG` (TOML, JSON or
+YAML; see `config/gateway.example.toml`).
+
+#### Required
+
+The gateway refuses to start if either variable is empty (`src/main.rs`). There is no NATS
+fallback any more; see `NATS-REMOVAL.md` in the gateway repo.
+
+| Variable | Description | Example |
+|----------|-------------|---------|
+| `NOETL_KV_ADDR` | Events writer's KV face. Backs the session cache and the request store that routes every SSE message | `noetl-cmdbus-writer-0.noetl.svc.cluster.local:9107` |
+| `NOETL_EVENT_FEED_ADDR` | Events writer's SSE face (execution lifecycle feed) | `noetl-cmdbus-writer-0.noetl.svc.cluster.local:9105` |
+
+#### Server
 
 | Variable | Description | Default |
 |----------|-------------|---------|
-| `ROUTER_PORT` | Port the gateway listens on | `8090` |
-| `NOETL_BASE_URL` | NoETL server URL | `http://noetl.noetl.svc.cluster.local:8082` |
-| `RUST_LOG` | Log level configuration | `info,gateway=debug` |
-| `CORS_ALLOWED_ORIGINS` | Comma-separated list of allowed origins | `http://localhost:8080` |
+| `ROUTER_PORT` (or `GATEWAY_PORT`) | Listen port | `8090` |
+| `GATEWAY_BIND` | Bind address | `0.0.0.0` |
+| `GATEWAY_PUBLIC_URL` | Public URL, reported by `/api/runtime/contract` | unset |
+| `NOETL_BASE_URL` | NoETL server URL | `http://localhost:8082` |
+| `NOETL_TIMEOUT_SECS` | Upstream request timeout | `120` |
+| `RUST_LOG` | Log filter | (tracing default) |
+| `CORS_ALLOWED_ORIGINS` | Comma-separated allowed origins | localhost dev origins |
+| `CORS_ALLOW_CREDENTIALS` | Allow credentials | `true` |
+| `NOETL_INTERNAL_API_TOKEN` | Bearer token for the push-ingress config endpoint; unset disables `/ingress/*` | unset |
 
-#### NATS Configuration
+#### KV buckets (EHDB KV)
+
+These were `NATS_*` before the NATS removal; defaults are unchanged.
+
+| Variable | Default |
+|----------|---------|
+| `NOETL_KV_SESSION_BUCKET` / `NOETL_KV_SESSION_TTL_SECS` | `sessions` / `300` |
+| `NOETL_KV_REQUEST_BUCKET` / `NOETL_KV_REQUEST_TTL_SECS` | `requests` / `1800` |
+| `NOETL_KV_EXECUTION_OWNER_BUCKET` / `NOETL_KV_EXECUTION_OWNER_TTL_SECS` | `execution_owners` / `86400` |
+| `NOETL_KV_CALLBACK_ID_PREFIX` | `noetl.callbacks` |
+
+#### Transport
 
 | Variable | Description | Default |
 |----------|-------------|---------|
-| `NATS_URL` | NATS server URL | `nats://nats:4222` |
-| `NATS_SESSION_BUCKET` | NATS K/V bucket for session cache | `sessions` |
-| `NATS_SESSION_CACHE_TTL_SECS` | Session cache TTL in seconds | `3600` |
-| `NATS_REQUEST_BUCKET` | NATS K/V bucket for async requests | `requests` |
-| `NATS_REQUEST_TTL_SECS` | Async request TTL in seconds | `1800` |
-| `NATS_CALLBACK_SUBJECT_PREFIX` | NATS subject prefix for callbacks | `gateway.callback` |
-
-#### Transport Configuration
-
-| Variable | Description | Default |
-|----------|-------------|---------|
+| `GATEWAY_SSE_ENABLED` | SSE on `/events` | `true` |
+| `GATEWAY_WS_ENABLED` | WebSocket | `false` |
 | `GATEWAY_HEARTBEAT_INTERVAL_SECS` | SSE heartbeat interval | `30` |
 | `GATEWAY_CONNECTION_TIMEOUT_SECS` | SSE connection timeout | `300` |
+
+#### Auth playbooks and Auth0
+
+| Variable | Default |
+|----------|---------|
+| `AUTH_PLAYBOOK_LOGIN` | `api_integration/auth0/auth0_login` |
+| `AUTH_PLAYBOOK_VALIDATE_SESSION` | `api_integration/auth0/auth0_validate_session` |
+| `AUTH_PLAYBOOK_CHECK_ACCESS` | `api_integration/auth0/check_playbook_access` |
+| `AUTH_SESSION_DB_CREDENTIAL` | `pg_auth` |
+| `AUTH_PLAYBOOK_TIMEOUT_SECS` | `12` |
+| `GATEWAY_AUTH0_DOMAIN`, `GATEWAY_AUTH0_CLIENT_ID`, `GATEWAY_AUTH0_REDIRECT_URI`, `GATEWAY_AUTH0_AUDIENCE` | unset. Informational only: reported in the `auth0` block of `/api/runtime/contract` |
+| `GATEWAY_AUTH_BYPASS` | unset. Testing only |
+
+Further switches (guest sessions, auth providers, user playbook limits, scoped apps, the
+public DSL endpoints, the MCP and agents proxies) are documented in the gateway repo's
+`docs/` folder: `guest-sessions.md`, `auth-providers.md`, `user-playbook-limits.md`,
+`scoped-applications.md`.
 
 ## Cloudflare Setup
 
