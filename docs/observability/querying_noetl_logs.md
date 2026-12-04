@@ -1,5 +1,11 @@
 # Querying NoETL logs (server and worker pools)
 
+:::note
+Pod labels come from the ops Helm chart (`automation/helm/noetl/templates/`): the server is
+`app: noetl-server` (`server-deployment.yaml`), and workers are `app: noetl-worker`
+(`worker-deployment.yaml`) or `app: noetl-worker-pool` (`worker-pool-deployment.yaml`).
+:::
+
 This guide shows how to explore and query NoETL logs using VictoriaLogs (built‑in UI and Grafana).
 It assumes you deployed the local stack via `noetl run automation/infrastructure/monitoring.yaml --set action=deploy`, which also starts port‑forwards:
 
@@ -18,16 +24,16 @@ The examples below use these labels to filter NoETL server and worker logs.
 ## Quick filters
 
 - NoETL server logs:
-  - `{app="noetl"}`
-- NoETL worker pool logs:
-  - `{app="noetl-worker"}`
+  - `{app="noetl-server"}`
+- NoETL worker logs:
+  - `{app="noetl-worker"}` (the `worker` deployment) or `{app="noetl-worker-pool"}` (extra pools from `worker-pool-deployment.yaml`)
 
 Add label filters as needed, for example restrict to a namespace or pod:
-- `{app="noetl" , namespace="default"}`
+- `{app="noetl-server" , namespace="default"}`
 - `{app="noetl-worker", pod="noetl-worker-abc123"}`
 
 You can also search by text in the log line using `|=`, `|~`, etc. (LogQL‑style):
-- Errors for server: `{app="noetl"} |= "ERROR"`
+- Errors for server: `{app="noetl-server"} |= "ERROR"`
 - Warnings+Errors for workers: `{app="noetl-worker"} |= "WARN" or {app="noetl-worker"} |= "ERROR"`
 - Messages with an execution ID: `{app="noetl-worker"} |= "execution_id=12345"`
 
@@ -37,13 +43,13 @@ Tip: Consider adding structured fields in your logs like `component=server|worke
 
 Open http://localhost:9428 then:
 1. Select the Explore (query) page.
-2. Enter a query, e.g. `{app="noetl"}` and hit Run.
+2. Enter a query, e.g. `{app="noetl-server"}` and hit Run.
 3. Use the label selectors above the editor to add filters (namespace, pod, container).
 4. Toggle the histogram to see log volume over time.
 
 Useful queries:
 - Server error spike:
-  - `{app="noetl"} |= "ERROR"`
+  - `{app="noetl-server"} |= "ERROR"`
 - Worker retries (text search):
   - `{app="noetl-worker"} |= "retry"`
 - Top noisy pods over last 5m:
@@ -54,7 +60,7 @@ Useful queries:
 1. In Grafana, ensure the VictoriaLogs datasource is installed and points to `http://vlogs-victoria-logs-single.observability.svc:9428`.
 2. Create a new panel, pick the VictoriaLogs datasource.
 3. Use queries like the examples above. Common patterns:
-   - Log stream panel for server: `{app="noetl"}`
+   - Log stream panel for server: `{app="noetl-server"}`
    - Error rate (lines/min) across worker pods:
      - `sum by (pod) (count_over_time({app="noetl-worker"} |= "ERROR" [1m]))`
    - Top pods by volume (5m window):

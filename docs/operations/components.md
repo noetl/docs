@@ -139,7 +139,7 @@ Legend:
 
 ## Operational Notes
 - Namespaces: PostgreSQL runs in the `postgres` namespace; other components typically run in a unified platform namespace (e.g., `noetl-platform`).
-- Health checks: Use the unified make targets (e.g., `make unified-health-check`) to validate all components are up and endpoints are reachable.
+- Health checks: noetl/ops has no Makefile. Use `noetl run automation/infrastructure/observability.yaml --set action=health-all` for the observability services, and `GET /api/health/ready` on the server for a readiness check that exercises a real read path.
 - Troubleshooting:
   - Metrics scraping: see `ci/manifests/noetl/gmp/podmonitoring-noetl.yaml` (noetl/ops)
   - Writer metrics monitor: see `ci/manifests/noetl/gmp/podmonitoring-cmdbus-writer.yaml` (noetl/ops)

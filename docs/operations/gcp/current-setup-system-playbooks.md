@@ -267,6 +267,16 @@ troubleshooting notes.
 kubectl exec -n postgres deploy/pgbouncer -- sh -lc 'echo "Use Cloud SQL client path for deep DB checks"'
 
 # From any SQL client against the same DB used by pg_auth:
+
+:::caution[Session cache moved from NATS KV to EHDB KV]
+Gateway v3.22.2 has no NATS client. It keeps the session cache and request store in EHDB KV
+(`NOETL_KV_ADDR`) and writes the cache itself. On a miss it validates through the
+`auth0_validate_session` playbook, or through `POST /api/auth/session/validate` when
+`NOETL_AUTH_SYNC=true`. See [Gateway auth integration](/docs/gateway/auth-integration). The
+NATS KV `sessions` bucket and the `nats_credential` steps below match the e2e auth0 fixtures as
+they are today. Whether those fixtures should stop writing to NATS is an **open owner decision**.
+Commands between server and workers use the EHDB command bus, not NATS.
+:::
 # SELECT role_name FROM auth.roles ORDER BY role_name;
 # SELECT user_id, role_id FROM auth.user_roles ORDER BY user_id, role_id;
 # SELECT role_id, allow_pattern, deny_pattern, can_execute, can_view, can_modify

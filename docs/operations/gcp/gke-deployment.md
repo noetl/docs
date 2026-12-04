@@ -93,6 +93,17 @@ noetl run automation/iap/gcp/artifact_registry.yaml \
 
 ### 2. Build and Push Images
 
+:::caution[Python image retired]
+The Python `noetl` image (`docker/noetl/pip/Dockerfile`) is no longer built or published.
+`automation/iap/gcp/deploy_gke_stack.yaml` keeps `build_noetl: false` and notes that setting it
+to `true` fails the build (noetl/ai-meta#201). The Rust server and worker deploy from
+`ci/manifests/noetl/*-prod.yaml` in noetl/ops, using images built from the `Dockerfile` in
+[noetl/server](https://github.com/noetl/server) and [noetl/worker](https://github.com/noetl/worker).
+The gateway builds from the `Dockerfile` at the root of
+[noetl/gateway](https://github.com/noetl/gateway), not `crates/gateway/Dockerfile`. The
+Python build commands below are kept for history only.
+:::
+
 The NoETL stack requires building and pushing container images to Artifact Registry. The deployment playbook handles this automatically, with two build options:
 
 #### Option A: Google Cloud Build (Recommended for ARM Mac)
@@ -106,7 +117,7 @@ noetl run automation/iap/gcp/deploy_gke_stack.yaml \
 ```
 
 This automatically builds and pushes:
-- NoETL server (Python) - uses `E2_HIGHCPU_8` machine
+- ~~NoETL server (Python)~~ — retired; `build_noetl` stays `false`
 - Gateway (Rust) - uses `E2_HIGHCPU_32` machine for faster compilation
 
 #### Option B: Local Podman Build

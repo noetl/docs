@@ -6,6 +6,16 @@ sidebar_position: 6
 
 # Ollama Bridge — Local Inference for Playbooks
 
+:::caution[The bridge's source was removed with the Python platform]
+`noetl.tools.ollama_bridge` lived in the Python package. noetl/noetl removed it in
+`25bef859` ("remove the legacy Python platform", 2026-08-30, PyPI v5.1.0). The ops Helm chart
+still has an opt-in `ollamaBridge` deployment that runs `python -m noetl.tools.ollama_bridge`
+out of `image.repository` (`automation/helm/noetl/values.yaml`). That command works only with
+an image built before the removal. The `kind: mcp` tool on the worker is gated
+(`NOETL_TOOL_KIND_MCP=true`). Whether to re-home or retire the bridge is an **open owner
+decision**, so this page is kept as written apart from the CLI fix below.
+:::
+
 The Ollama bridge is a thin MCP-protocol JSON-RPC server that fronts
 a local [Ollama](https://ollama.com) instance, exposing
 `chat` / `generate` / `list_models` as MCP tools. Once registered as
@@ -292,8 +302,8 @@ The bridge ships with a catalog template at
 `noetl/tools/ollama_bridge/catalog_template.yaml`. Register it once:
 
 ```bash
-noetl catalog register --type mcp \
-  /path/to/noetl/noetl/tools/ollama_bridge/catalog_template.yaml
+# `catalog register` detects the resource kind from the file; there is no --type flag
+noetl catalog register /path/to/catalog_template.yaml
 ```
 
 The default `spec.url` points at the in-cluster sidecar service

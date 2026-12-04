@@ -7,6 +7,13 @@ description: Deployment specification and operator instructions for running NoET
 
 # GKE End-to-End Deployment with Cloud SQL
 
+:::note
+Server and workers exchange commands over the EHDB command bus (`NOETL_COMMAND_BUS=ehdb`;
+the worker refuses `nats`). NATS is still deployed by these steps for the gateway e2e auth
+fixtures and the playbook-facing `nats` tool kind, not as the command transport. See
+[Configuration](../configuration.md).
+:::
+
 This page is the operator runbook for deploying the current NoETL stack to
 Google Kubernetes Engine using published images and a Cloud SQL PostgreSQL
 database. It is intentionally explicit so an engineer can reproduce the
@@ -23,10 +30,10 @@ flowchart LR
   subgraph GKE["GKE Autopilot cluster"]
     GUI --> GW
     GW --> API["NoETL Server ClusterIP"]
-    API --> NATS["NATS JetStream"]
+    API --> EHDB["EHDB writers (command bus)"]
     API --> PGB["PgBouncer ClusterIP"]
     Worker["NoETL Workers"] --> API
-    Worker --> NATS
+    Worker --> EHDB
     Worker --> PGB
     PGB --> Proxy["Cloud SQL Proxy sidecar"]
   end

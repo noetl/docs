@@ -7,6 +7,12 @@ sidebar_position: 3
 
 # Performance Analysis
 
+:::note
+The function names in "Performance Optimizations" (`get_transition_context_batch()` and
+others) come from the retired Python server and are kept for historical context. The command
+path below has been updated: commands move over the EHDB command bus, not NATS.
+:::
+
 Guide for diagnosing and resolving playbook execution performance issues.
 
 ## Quick Start
@@ -304,9 +310,10 @@ LIMIT 20;
    kubectl logs -n noetl deployment/noetl-worker | tail -100
    ```
 
-2. **Verify NATS connection:**
+2. **Verify the EHDB command-bus connection** (workers need `NOETL_COMMAND_BUS=ehdb` and
+   `NOETL_COMMAND_BUS_CLAIM_ADDR`; there is no NATS command path):
    ```bash
-   kubectl logs -n noetl deployment/noetl-worker | grep -i nats
+   kubectl logs -n noetl deployment/noetl-worker | grep -i -E "command.bus|claim"
    ```
 
 3. **Check worker registration:**
@@ -350,9 +357,9 @@ Orchestrator triggered
     ├── get_execution_state_batch() [~2ms]
     ├── get_transition_context_batch() [~3ms]
     ├── catalog_fetch() [~1ms cached, ~50ms uncached]
-    └── Publish next command to NATS
+    └── Publish next command to the EHDB command bus (per-shard writer)
     ↓
-Worker claims command via NATS
+Worker claims command from the EHDB command bus
     ↓
 Worker executes...
 ```

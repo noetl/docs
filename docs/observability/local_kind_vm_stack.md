@@ -1,5 +1,16 @@
 # Local observability stack (kind): VictoriaMetrics + VictoriaLogs + Grafana + Vector
 
+:::caution[Paths moved in the ops repo]
+noetl/ops at `7695b1b` has no Makefile, so the `make observability-*` targets on this page do not
+exist. The `k8s/observability/` files moved: the Helm values are now in `ci/vmstack/`
+(`vmstack-values.yaml`, `vector-values.yaml`, `vmlogs-values.yaml`, `vmoperator-values.yaml`).
+Dashboards are in `ci/manifests/grafana-dashboards/`, and VM alert rules are in
+`ci/manifests/noetl/vmrule-*.yaml`. `port-forward.sh`, `import-dashboards.sh`,
+`podmonitor-noetl-workers.yaml` and `vmpodscrape-noetl.yaml` are not in the repo. Read the steps
+below as a recipe and use the `ci/vmstack/` values files with `helm`. The pod labels and
+`/metrics` endpoints have been updated to the current chart and binaries.
+:::
+
 This guide shows a minimal, copy‑pasteable setup for a fast local observability stack on a kind cluster.
 
 Stack overview:
@@ -183,7 +194,7 @@ helm upgrade --install vector vector/vector -n observability -f k8s/observabilit
     - Workers: docs/observability/dashboards/noetl-workers-dashboard.json
   - If panels still show “no data”:
     - Metrics: ensure your NoETL server is being scraped (it must expose /metrics and be discovered by vmagent; use PodMonitor/ServiceMonitor or annotations). If running outside the cluster, the VM stack won’t auto-scrape it.
-    - Logs: ensure your NoETL pods carry app labels expected by the dashboards: `app=noetl` (server) and `app=noetl-worker` (workers). The Vector config maps Kubernetes pod_labels.app into the `app` label in logs.
+    - Logs: ensure your NoETL pods carry app labels expected by the dashboards: `app=noetl-server` (server) and `app=noetl-worker` / `app=noetl-worker-pool` (workers). The Vector config maps Kubernetes pod_labels.app into the `app` label in logs.
   - Re-provision dashboards anytime: `make observability-provision-dashboards`.
   - Re-import via API anytime: `make observability-import-dashboards` (waits for Grafana to be ready by default; override wait with flags in k8s/observability/import-dashboards.sh such as `--timeout=120`).
   - You can also import the VictoriaLogs Explorer dashboard from Grafana.com for general log exploration.
@@ -192,9 +203,9 @@ Log queries guide: see docs/observability/querying_noetl_logs.md for examples of
 
 4) Scrape your NoETL server and worker pools
 
-Expose a /metrics endpoint (Prometheus format). This repository now exposes it on the API server at /metrics.
+Expose a /metrics endpoint (Prometheus format). The Rust server exposes it at `/metrics` on its HTTP port (unless `NOETL_DISABLE_METRICS=true`).
 
-For worker pools, add similar endpoints or rely on app-level metrics. Then either:
+The Rust worker exposes `/healthz` and `/metrics` on `WORKER_METRICS_BIND` (default `:9090`). Then either:
 - Let vmagent auto-discover via annotations; or
 - Add a ServiceMonitor/PodMonitor.
 
