@@ -15,8 +15,8 @@ noetl/worker v6.19.2, noetl/tools v4.7.3 and noetl/cli v6.4.5.
   Rust types the server parses with. When this page and the generated pages disagree
   about field shape, the generated pages win. Tool-kind admission, including which
   kinds are retired and the replacement hint, is
-  [Generated: Tool kinds](./generated/tool-kinds), from noetl/server v4.1.3
-  ([`5d1cd6fd`](https://github.com/noetl/server/commit/5d1cd6fdbe33a838b6f644b72519dd64b601fc34)).
+  [Generated: Tool kinds](./generated/tool-kinds), from noetl/server v4.2.0
+  ([`34cd5b02`](https://github.com/noetl/server/commit/34cd5b02236573080f2c3691f57b39f74f1b4859)).
 - **Long form:** [The NoETL Book](https://book.noetl.dev), Chapters 4 to 7, explains every
   construct with examples that CI runs or validates.
 - A running server reports the grammar it serves at `GET /api/dsl/version`.
@@ -110,7 +110,7 @@ There is no special `end` step. A step with no `next` ends its branch.
 ## Tool kinds
 
 Admission below matches [Generated: Tool kinds](./generated/tool-kinds) from server
-v4.1.3 (`tool_kinds` in `orchestrate-core/schema/dsl-manifest.json`, produced by
+v4.2.0 (`tool_kinds` in `orchestrate-core/schema/dsl-manifest.json`, produced by
 `ToolKind::retirement()` and `ToolKindGates`). Retirement landed in v4.0.0. The rest
 of this page was checked against server v3.165.5.
 

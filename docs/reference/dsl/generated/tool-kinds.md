@@ -7,7 +7,7 @@ description: Every tool.kind, whether it is enabled by default, its gate, and wh
 # Tool kinds
 
 :::info[Generated]
-Generated from [noetl/server@5d1cd6fdbe33](https://github.com/noetl/server/tree/5d1cd6fdbe33a838b6f644b72519dd64b601fc34/orchestrate-core/schema) (orchestrate-core 0.2.1). **Do not edit**: change the Rust types and regenerate. Machine-readable copies live on [noetl.ai](https://noetl.ai).
+Generated from [noetl/server@34cd5b022365](https://github.com/noetl/server/tree/34cd5b02236573080f2c3691f57b39f74f1b4859/orchestrate-core/schema) (orchestrate-core 0.2.2). **Do not edit**: change the Rust types and regenerate. Machine-readable copies live on [noetl.ai](https://noetl.ai).
 :::
 
 Each row is one `tool.kind` from `dsl-manifest.json`. **Enabled by default** is the admission
