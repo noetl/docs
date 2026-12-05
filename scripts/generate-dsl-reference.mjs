@@ -125,31 +125,40 @@ pages are the exact, current grammar.
 | Source | [noetl/server@${sha.slice(0, 12)}](https://github.com/noetl/server/commit/${sha}) |
 
 - [Grammar](./grammar): every playbook construct and its fields.
-- [Tool kinds](./tool-kinds): every \`tool.kind\` and whether it is enabled by default.
+- [Tool kinds](./tool-kinds): every \`tool.kind\`, whether it is enabled by default, its gate, and whether it is retired.
 
 A running server reports the grammar it actually serves at \`GET /api/dsl/version\`; compare its
 \`schema_digest\` with the one above. Machine-readable copies: [schema](https://noetl.ai/schema/v2/playbook.schema.json),
 [manifest](https://noetl.ai/dsl/manifest.json), [llms.txt](https://noetl.ai/llms.txt).
 `);
 
+// dsl-manifest.json tool_kinds[]: name, enabled, gated, gate_env, retired, replacement.
+// Retired kinds stay in the enum (so grammar still lists them) but are refused at admission.
 const kinds = manifest.tool_kinds
-  .map((k) => `| \`${k.name}\` | ${k.enabled ? "yes" : "no"} | ${k.gated ? `\`${k.gate_env}\`` : ""} |`)
+  .map((k) => {
+    const flag = k.gated && k.gate_env ? `\`${k.gate_env}\`` : "";
+    const retired = k.retired ? "yes" : "no";
+    const replacement = k.replacement ? prose(k.replacement) : "";
+    return `| \`${k.name}\` | ${k.enabled ? "yes" : "no"} | ${flag} | ${retired} | ${replacement} |`;
+  })
   .join("\n");
 writeFileSync(join(OUT, "tool-kinds.md"), `---
 sidebar_position: 3
 title: Tool kinds
-description: Every tool.kind the NoETL parser accepts, and which are behind a flag.
+description: Every tool.kind, whether it is enabled by default, its gate, and whether it is retired.
 ---
 
 # Tool kinds
 
 ${banner(src)}
-Enabled under default gates. A gated kind is rejected at registration unless its flag is
-\`true\` on that server. **Accepted is not executable**: which kinds a worker can actually run is
-reported by workers, not by the parser.
+Each row is one \`tool.kind\` from \`dsl-manifest.json\`. **Enabled by default** is the admission
+set with every feature gate closed. A gated kind is rejected at registration unless its flag is
+the exact string \`true\`. A **retired** kind is rejected at registration with no override; the
+replacement is the server's hint. **Enabled is not executable**: which kinds a worker can actually
+run is reported by workers, not by the parser.
 
-| Kind | Enabled by default | Flag |
-|---|---|---|
+| Kind | Enabled by default | Flag | Retired | Replacement |
+|---|---|---|---|---|
 ${kinds}
 `);
 

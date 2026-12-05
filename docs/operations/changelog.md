@@ -78,7 +78,7 @@ This closes the gap where runtime logs warned about mismatch (`1000` vs `64`) bu
 Worker now applies two layers of throttling:
 
 1. **Global in-flight cap** for all commands (`NOETL_WORKER_MAX_INFLIGHT_COMMANDS`).
-2. **DB-heavy in-flight cap** for tools likely to hit DB (`postgres`, `transfer`, `snowflake`, `snowflake_transfer`).
+2. **DB-heavy in-flight cap** for tools likely to hit DB (`postgres`, `transfer`, `snowflake`, `snowflake_transfer`). Server v4.0.0 has since retired `kind: snowflake_transfer` and rejects it at registration; the hint is to use `kind: transfer`.
 
 For DB-heavy commands, worker checks plugin pool stats and waits when saturated:
 

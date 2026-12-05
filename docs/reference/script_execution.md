@@ -89,7 +89,7 @@ The `script` object contains:
 - `source` — resolver configuration
 
 `source` contains:
-- `type` — one of: `gcs`, `s3`, `http`, `file` (extensible)
+- `type` — one of: `gcs`, `s3`, `http`, `file` (extensible). `gcs` here is a script source type. Server v4.0.0 rejects the tool kind `gcs` and names no replacement ([GCS tool](/docs/reference/tools/gcs)).
 - `auth` — credential reference name (optional, depends on source type)
 - transport options — timeouts, headers, region, etc. (type-specific)
 

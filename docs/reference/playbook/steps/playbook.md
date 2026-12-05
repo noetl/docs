@@ -1,5 +1,24 @@
 # Playbook composition in steps
 
+:::warning[kind: playbooks is retired]
+Server v4.0.0 rejects `kind: playbooks` (plural). Use `kind: playbook`. See
+[playbooks (retired)](/docs/reference/tools/playbooks).
+
+```yaml
+# Before — rejected
+- step: run_child
+  tool:
+    kind: playbooks
+    path: catalog/path/to/child
+
+# After
+- step: run_child
+  tool:
+    kind: playbook
+    path: catalog/path/to/child
+```
+:::
+
 `kind: playbook` starts another playbook from the catalog. Source:
 `noetl-tools/src/tools/playbook.rs` (4.7.1).
 

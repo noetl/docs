@@ -9,6 +9,9 @@ description: Fields for kind transfer, which moves rows from a source to a targe
 `kind: transfer` reads rows from a source and writes them to a target in chunks, in one
 step. Source: `noetl-tools/src/tools/transfer.rs` (4.7.1).
 
+Server v4.0.0 rejects `kind: snowflake_transfer` and the hint is to use `kind: transfer`.
+See [snowflake_transfer (retired)](/docs/reference/playbook/tools/snowflake_transfer_quickstart).
+
 ## Example
 
 ```yaml

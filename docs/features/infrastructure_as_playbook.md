@@ -10,7 +10,10 @@ description: Manage cloud infrastructure using NoETL playbooks - a Terraform/Cro
 The playbooks on this page target the **local CLI runtime** (`noetl iap`, `noetl run`,
 cli v6.4.5). They use the local dialect: `case:` blocks, step `vars:` and steps without
 a `tool`. The server refuses that dialect (`'case' blocks are not allowed in canonical
-format`), so they cannot be registered and run on a NoETL server as written. The local
+format`), so they cannot be registered and run on a NoETL server as written. The
+`save_state` step also uses `kind: gcs`, which server v4.0.0 rejects. The hint is
+"no worker implements it; no direct replacement"
+([GCS tool](/docs/reference/tools/gcs)). The local
 and server dialects have not been unified yet; see the CLI pages for the differences.
 :::
 

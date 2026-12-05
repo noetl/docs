@@ -9,6 +9,9 @@ description: Fields, result shape, auth and retry for kind http, as the worker r
 `kind: http` sends one HTTP request. Source: `noetl-tools/src/tools/http.rs` (4.7.1, the
 version noetl/worker v6.19.2 pins).
 
+Server v4.0.0 rejects `kind: gateway` and the hint is to use `kind: http`. See
+[gateway (retired)](/docs/reference/tools/gateway).
+
 ## Example
 
 ```yaml

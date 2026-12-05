@@ -70,6 +70,8 @@ as `{{ output.data.count }}` in this step's `set:` and `next`.
 
 `source.type` is `inline` (with `source.code`), `file` (`uri` is a local path on the
 worker), `gcs` (`uri` is `gs://…`, read with application default credentials) or `http`
-(`source.endpoint`, or `uri`, is fetched; `source.method` defaults to GET).
+(`source.endpoint`, or `uri`, is fetched; `source.method` defaults to GET). `source.type: gcs`
+is how this tool reads a script. It is not `kind: gcs`, which server v4.0.0 rejects
+with no direct replacement ([GCS tool](/docs/reference/tools/gcs)).
 
 Retry works as for other tools: put the call in a tool list with `spec.policy.rules`.

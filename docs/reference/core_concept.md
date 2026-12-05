@@ -8,6 +8,7 @@ tools (v4.7.3) do not implement. What differs:
 - Policy rules see `output` (`status`, `data`, `error`) and `_attempt`, not `outcome`; there is no `_prev` (`task_sequence.rs`).
 - There is no `step.done` / `step.failed` event to route on. `event.name` is set only for a loop step's arcs, to `loop.done`; other arcs route on `output` (`orchestrate-core/src/orchestrator.rs`). A failed step does not follow its `next` arcs.
 - `step.when`, `spec.next_mode` and root `vars` are in the grammar (root `vars` is parsed but unused); the claim that they were removed is wrong.
+- Server v4.0.0 rejects the retired tool kinds `iterator`, `playbooks`, `secrets`, `snowflake_transfer`, `gateway`, and `gcs`. The hints are `loop:` on the step, `kind: playbook`, a `keychain:` entry, `kind: transfer`, `kind: http`, and no direct replacement for `gcs`. See the [tools overview](/docs/reference/tools/).
 
 For what runs today, use the [DSL overview](/docs/reference/dsl/), the
 [Generated DSL reference](/docs/reference/dsl/generated/) and

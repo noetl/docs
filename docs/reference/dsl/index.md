@@ -12,8 +12,11 @@ noetl/server v3.165.5 (`orchestrate-core`, unchanged in substance since v3.161.2
 noetl/worker v6.19.2, noetl/tools v4.7.3 and noetl/cli v6.4.5.
 
 - **Exact grammar:** the [Generated DSL reference](./generated/) is rendered from the
-  Rust types the server parses with. When this page and the generated pages disagree,
-  the generated pages win.
+  Rust types the server parses with. When this page and the generated pages disagree
+  about field shape, the generated pages win. Tool-kind admission, including which
+  kinds are retired and the replacement hint, is
+  [Generated: Tool kinds](./generated/tool-kinds), from noetl/server v4.2.0
+  ([`34cd5b02`](https://github.com/noetl/server/commit/34cd5b02236573080f2c3691f57b39f74f1b4859)).
 - **Long form:** [The NoETL Book](https://book.noetl.dev), Chapters 4 to 7, explains every
   construct with examples that CI runs or validates.
 - A running server reports the grammar it serves at `GET /api/dsl/version`.
@@ -96,21 +99,52 @@ The server's validator (`validate_playbook`, `src/playbook/parser.rs`) also requ
 - unique step names, and every `next` target must exist;
 - **no `case:` blocks**: they are refused with a message pointing to `step.when` and
   `next[].when`;
-- every `tool.kind` must be a known kind. A gated kind (`mcp`, `agent`) is refused unless
-  its server flag is on, and the error names the flag (`validate_tool_kinds`,
-  `src/services/catalog.rs`).
+- every `tool.kind` must be a known kind the server admits. Server v4.0.0 rejects a
+  retired kind (`iterator`, `playbooks`, `secrets`, `snowflake_transfer`, `gateway`,
+  `gcs`) with the hint from `ToolKind::retirement()`. A gated kind (`mcp`, `agent`) is
+  refused unless its flag is the exact string `true`, and the error names the flag
+  (`ToolKind::admission_error` in `orchestrate-core/src/playbook.rs`).
 
 There is no special `end` step. A step with no `next` ends its branch.
 
 ## Tool kinds
 
-The kinds the parser accepts are listed, with their gates, in
-[Generated: Tool kinds](./generated/tool-kinds). Enabled by default: `artifact`,
-`container`, `duckdb`, `ducklake`, `gateway`, `gcs`, `http`, `iterator`, `nats`, `noop`,
-`playbook`, `playbooks`, `postgres`, `python`, `rhai`, `script`, `secrets`, `shell`,
-`snowflake`, `snowflake_transfer`, `subscription`, `task_sequence`, `transfer`, `wasm`
-and `workbook`. `mcp` needs `NOETL_TOOL_KIND_MCP=true`; `agent` needs
-`NOETL_TOOL_KIND_AGENT=true` on the server and `NOETL_WORKER_AGENT_TOOL=true` on the worker.
+Admission below matches [Generated: Tool kinds](./generated/tool-kinds) from server
+v4.2.0 (`tool_kinds` in `orchestrate-core/schema/dsl-manifest.json`, produced by
+`ToolKind::retirement()` and `ToolKindGates`). Retirement landed in v4.0.0. The rest
+of this page was checked against server v3.165.5.
+
+The generated grammar's `ToolKind` list is the JSON Schema at that commit. That schema
+names the kinds advertised under the default gates. Gated and retired kinds are on the
+tool-kinds page.
+
+Enabled with the default gates (every gate closed): `artifact`, `container`, `duckdb`,
+`ducklake`, `http`, `nats`, `noop`, `playbook`, `postgres`, `python`, `rhai`, `script`,
+`shell`, `snowflake`, `subscription`, `task_sequence`, `transfer`, `wasm`, and
+`workbook`.
+
+`mcp` and `agent` are flag-gated, not retired. Both default to off. Only the exact
+string `true` opens the gate.
+
+| Kind | Server flag | Default | Worker |
+|---|---|---|---|
+| `mcp` | `NOETL_TOOL_KIND_MCP` | off | Any worker, once the server admits it |
+| `agent` | `NOETL_TOOL_KIND_AGENT` | off | Also needs `NOETL_WORKER_AGENT_TOOL=true` (default off) |
+
+Retired, and rejected at registration with no override:
+
+| Kind | Replacement |
+|---|---|
+| `iterator` | use `loop:` on the step |
+| `playbooks` | use `kind: playbook` |
+| `secrets` | use a `keychain:` entry |
+| `snowflake_transfer` | use `kind: transfer` |
+| `gateway` | use `kind: http` |
+| `gcs` | no worker implements it; no direct replacement |
+
+Pages for each kind are in the [tools overview](/docs/reference/tools/). The
+[generated tool-kinds page](./generated/tool-kinds) is this admission table, including
+`retired` and the replacement hint.
 
 ## `next`: four forms
 

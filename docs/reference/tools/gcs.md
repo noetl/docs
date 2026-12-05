@@ -1,23 +1,44 @@
 ---
-sidebar_position: 7
-title: GCS Tool
-description: kind gcs is accepted by the server but no worker runs it
+sidebar_position: 24
+sidebar_label: gcs (retired)
+title: GCS tool (retired)
+description: kind gcs is retired. Server v4.0.0 rejects it, and there is no direct replacement.
 ---
 
-# GCS Tool
+# GCS tool (retired)
 
-:::warning[No worker runs this kind]
-The server accepts `kind: gcs` (it is in `enabled_tool_kinds`), but noetl/worker v6.19.2
-has no `gcs` tool registered. A step with `kind: gcs` registers and starts, then fails on
-the worker with `Tool not found: gcs`. Checked against `create_default_registry()` in
-noetl-tools 4.7.1 and `worker/src/executor/command.rs`.
+:::warning[Retired in server v4.0.0]
+Server v4.0.0 rejects `kind: gcs`. Registration and `/api/dsl/validate` fail with
+the message below. There is no override, and no worker registers a `gcs` tool. The
+kind still decodes if a stored command names it, but a playbook that uses it is not
+admitted. Source: `ToolKind::retirement()` in
+[orchestrate-core/src/playbook.rs](https://github.com/noetl/server/blob/v4.0.0/orchestrate-core/src/playbook.rs)
+([v4.0.0](https://github.com/noetl/server/releases/tag/v4.0.0)).
+
+```text
+step '<name>' uses tool kind 'gcs', which no worker executes (retired); no worker implements it; no direct replacement.
+```
 :::
 
-To work with Google Cloud Storage today:
+There is no direct replacement, so there is no after example. The server comment on
+`ToolKind::Gcs` says `kind: provider` is a noetl-tools tool but not a kind this server
+admits, and `output.store` is dropped by the server, so neither is recommended.
 
-- **Read a script from GCS:** use `kind: python` with `script: {uri: gs://…, source: {type: gcs}}`
-  ([Python tool](/docs/reference/tools/python)), or `kind: script` ([Script tool](/docs/features/tools/script)).
-- **Read or write objects from SQL:** use `kind: duckdb` with the `httpfs` extension.
-- **Call the GCS JSON API:** use `kind: http` with `auth: { type: gcp_adc }`.
-- **Store a large step result:** the worker's result store does this on its own when the
-  server's object store is GCS.
+```yaml
+# Rejected by server v4.0.0. No direct replacement.
+- step: save_object
+  tool:
+    kind: gcs
+    destination: gs://my-bucket/path/object
+```
+
+These are different mechanisms, not a replacement for the kind:
+
+- A Python or script step can read a script from `gs://` with `source.type: gcs`
+  ([Python tool](/docs/reference/tools/python)). That `type` is a script source, not
+  `kind: gcs`.
+- Calling the GCS JSON API is `kind: http`.
+
+## See also
+
+- [Tools overview](/docs/reference/tools/)

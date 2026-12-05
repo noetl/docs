@@ -16,6 +16,7 @@ tools (v4.7.3) do not implement. What differs:
 - There is no `step.done` / `step.failed` event to route on. `event.name` is set only for a loop step's arcs, to `loop.done`; other arcs route on `output` (`orchestrate-core/src/orchestrator.rs`). A failed step does not follow its `next` arcs.
 - `step.spec.policy.admit` is not implemented; use `step.when`.
 - `spec.on_error`, `spec.timeout`, `tool.eval` and `retry:` are parsed but have no reader; only `spec.policy.rules` inside a tool list retries.
+- Server v4.0.0 rejects the retired tool kinds `iterator`, `playbooks`, `secrets`, `snowflake_transfer`, `gateway`, and `gcs`. The list below that includes `secrets` as a common kind is out of date. See the [tools overview](/docs/reference/tools/).
 
 For what runs today, use the [DSL overview](/docs/reference/dsl/), the
 [Generated DSL reference](/docs/reference/dsl/generated/) and

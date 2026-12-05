@@ -168,10 +168,14 @@ Docs and agents routinely conflate these. They are genuinely different:
 `transfer` `script` `playbook` `provider` `noop` `task_sequence` `result_fetch`
 `artifact` `container` `nats` `mcp` `subscription`
 
-**2. What the server accepts at validation**
-(`orchestrate-core/src/playbook.rs::ToolKind`) — a **larger** set; also includes
-`Workbook`, `Playbooks`, `Secrets`, `Iterator`, `Gcs`, `Gateway`,
-`SnowflakeTransfer`, and a WASM plugin variant.
+**2. What the server admits at validation**
+(`orchestrate-core/src/playbook.rs::ToolKind`, server v4.0.0) — the worker list,
+plus `workbook` and `wasm`, and `mcp` / `agent` only when their flags are the
+exact string `true` (both off by default). `Playbooks`, `Secrets`, `Iterator`,
+`Gcs`, `Gateway`, and `SnowflakeTransfer` are still enum variants, but server
+v4.0.0 **rejects** them at registration. The hints are `kind: playbook`, a
+`keychain:` entry, `loop:` on the step, no direct replacement, `kind: http`,
+and `kind: transfer`. See the [tools overview](/docs/reference/tools/).
 
 **3. Capability tokens for `executor.requires.tools`**
 (`RuntimeCapabilities::local()`) — a third, smaller list:

@@ -25,6 +25,8 @@ earlier Python design in places:
 
 The server reads the keychain columns listed in `KeychainEntry`
 (`src/db/models/keychain.rs`). The DDL below lists more columns than that. The other sections have not yet been re-checked line by line.
+- `kind: secrets` is retired in server v4.0.0. Declare a `keychain:` entry instead. See
+  [secrets (retired)](/docs/reference/tools/secrets).
 :::
 
 ## Table of Contents

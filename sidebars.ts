@@ -98,7 +98,7 @@ const sidebars: SidebarsConfig = {
         {
           type: 'doc',
           id: 'reference/iterator',
-          label: 'Iterator (Loops)',
+          label: 'Loops (loop:)',
         },
       ],
     },
@@ -142,10 +142,51 @@ const sidebars: SidebarsConfig = {
             'reference/tools/duckdb',
             'reference/tools/snowflake',
             'reference/tools/container',
-            'reference/tools/gcs',
             'reference/tools/ducklake',
             'reference/tools/transfer',
             'reference/tools/mcp',
+            'reference/tools/agent',
+            {
+              type: 'category',
+              label: 'Retired kinds',
+              items: [
+                {
+                  type: 'doc',
+                  id: 'reference/tools/iterator',
+                  label: 'iterator',
+                },
+                {
+                  type: 'doc',
+                  id: 'reference/tools/playbooks',
+                  label: 'playbooks',
+                },
+                {
+                  type: 'doc',
+                  id: 'reference/tools/secrets',
+                  label: 'secrets',
+                },
+                {
+                  type: 'doc',
+                  id: 'reference/playbook/tools/snowflake_transfer_quickstart',
+                  label: 'snowflake_transfer',
+                },
+                {
+                  type: 'doc',
+                  id: 'reference/playbook/tools/snowflake_transfer_implementation',
+                  label: 'snowflake_transfer notes',
+                },
+                {
+                  type: 'doc',
+                  id: 'reference/tools/gateway',
+                  label: 'gateway',
+                },
+                {
+                  type: 'doc',
+                  id: 'reference/tools/gcs',
+                  label: 'gcs',
+                },
+              ],
+            },
           ],
         },
         {

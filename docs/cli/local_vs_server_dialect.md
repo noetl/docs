@@ -77,7 +77,7 @@ So no single mechanism passes a value between steps on both runtimes today.
 
 | Topic | Local | Server and worker |
 |---|---|---|
-| Kinds | `shell`, `http`, `playbook`, `duckdb`, `auth`, `sink`, `rhai`, `provider`, `agent`, `mcp`, `noop`; any other kind is refused at load | The kinds in [Tool kinds](/docs/reference/dsl/generated/tool-kinds); `mcp` and `agent` are gated; `provider` is refused by the server |
+| Kinds | `shell`, `http`, `playbook`, `duckdb`, `auth`, `sink`, `rhai`, `provider`, `agent`, `mcp`, `noop`; any other kind is refused at load | [Generated: Tool kinds](/docs/reference/dsl/generated/tool-kinds) (server v4.2.0). Retired kinds (`iterator`, `playbooks`, `secrets`, `snowflake_transfer`, `gateway`, `gcs`) are rejected. `mcp` and `agent` are flag-gated and off by default. `provider` is refused by the server. |
 | `workbook` | Refused | Supported |
 | `python`, `postgres`, `snowflake`, `transfer`, `container`, `nats`, … | Refused | Supported (see the tool pages) |
 | `shell` | `cmds:`, a string or a list | `command:`, one string run with `sh -c`; `cmds` is not read |
