@@ -13,11 +13,10 @@ noetl/worker v6.19.2, noetl/tools v4.7.3 and noetl/cli v6.4.5.
 
 - **Exact grammar:** the [Generated DSL reference](./generated/) is rendered from the
   Rust types the server parses with. When this page and the generated pages disagree
-  about field shape, the generated pages win. Tool-kind **admission** is the exception
-  until those pages are regenerated: they were generated from
-  [noetl/server@748c64d](https://github.com/noetl/server/commit/748c64d617886ce5f808ef789854474b3811514f)
-  (orchestrate-core 0.1.0) and still list retired kinds as enabled. The list in
-  [Tool kinds](#tool-kinds) matches server v4.0.0.
+  about field shape, the generated pages win. Tool-kind admission, including which
+  kinds are retired and the replacement hint, is
+  [Generated: Tool kinds](./generated/tool-kinds), from noetl/server v4.1.3
+  ([`5d1cd6fd`](https://github.com/noetl/server/commit/5d1cd6fdbe33a838b6f644b72519dd64b601fc34)).
 - **Long form:** [The NoETL Book](https://book.noetl.dev), Chapters 4 to 7, explains every
   construct with examples that CI runs or validates.
 - A running server reports the grammar it serves at `GET /api/dsl/version`.
@@ -110,9 +109,14 @@ There is no special `end` step. A step with no `next` ends its branch.
 
 ## Tool kinds
 
-Admission below is from server v4.0.0 (`enabled_tool_kinds` and `tool_kinds` in
-`orchestrate-core/schema/dsl-manifest.json`, which `ToolKind::retirement()` and
-`ToolKindGates` produce). The rest of this page was checked against server v3.165.5.
+Admission below matches [Generated: Tool kinds](./generated/tool-kinds) from server
+v4.1.3 (`tool_kinds` in `orchestrate-core/schema/dsl-manifest.json`, produced by
+`ToolKind::retirement()` and `ToolKindGates`). Retirement landed in v4.0.0. The rest
+of this page was checked against server v3.165.5.
+
+The generated grammar's `ToolKind` list is the JSON Schema at that commit. That schema
+names the kinds advertised under the default gates. Gated and retired kinds are on the
+tool-kinds page.
 
 Enabled with the default gates (every gate closed): `artifact`, `container`, `duckdb`,
 `ducklake`, `http`, `nats`, `noop`, `playbook`, `postgres`, `python`, `rhai`, `script`,
@@ -139,8 +143,8 @@ Retired, and rejected at registration with no override:
 | `gcs` | no worker implements it; no direct replacement |
 
 Pages for each kind are in the [tools overview](/docs/reference/tools/). The
-[generated tool-kinds page](./generated/tool-kinds) still marks the retired kinds as
-enabled. Do not treat that table as the v4.0.0 admission list.
+[generated tool-kinds page](./generated/tool-kinds) is this admission table, including
+`retired` and the replacement hint.
 
 ## `next`: four forms
 
