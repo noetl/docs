@@ -2,6 +2,8 @@
 
 The Rust Worker Pool is a high-performance worker implementation that executes workflow commands received from the NoETL control plane via NATS messaging.
 
+Benchmark and performance results for each release are in the [worker benchmarks](https://github.com/noetl/benchmarks/tree/main/components/worker).
+
 ## Overview
 
 ### Architecture

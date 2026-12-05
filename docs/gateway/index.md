@@ -8,6 +8,8 @@ description: NoETL Gateway - API gateway for authentication and GraphQL proxy
 
 The NoETL Gateway is a Rust-based API gateway that provides authentication, authorization, GraphQL compatibility, and authenticated REST proxy access to the NoETL platform.
 
+Benchmark and performance results for each release are in the [gateway benchmarks](https://github.com/noetl/benchmarks/tree/main/components/gateway).
+
 :::info[Source Code]
 The gateway is its own repository, [noetl/gateway](https://github.com/noetl/gateway) (crate `noetl-gateway`; these pages were checked against v3.22.2). Its `docs/` folder covers guest sessions, auth providers, user playbook limits and scoped applications.
 :::
