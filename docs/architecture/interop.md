@@ -239,7 +239,7 @@ Deployments set their own values.
 | `NOETL_INSTANCE_TRUSTED_IDS` | server | empty | Instance ids allowed to register. Empty admits nobody |
 | `NOETL_INSTANCE_AUDIENCE` | server | `noetl` | The audience every signed request must name |
 | `NOETL_EHGRAPH_TOPOLOGY_WRITER` | server | unset (off) | Projects the registry into ehgraph. Needs `NOETL_EHGRAPH_EMBEDDED=true` |
-| `NOETL_TOOL_KIND_MCP`, `NOETL_TOOL_KIND_AGENT` | server | unset (off) | Accept `kind: mcp` / `kind: agent` steps on the distributed runtime |
+| `NOETL_TOOL_KIND_MCP`, `NOETL_TOOL_KIND_AGENT` | server | unset (off). Only the exact string `true` enables the kind | Accept `kind: mcp` / `kind: agent`. These kinds are flag-gated, not retired. `agent` also needs `NOETL_WORKER_AGENT_TOOL=true` on the worker (default off) |
 | `NOETL_DSL_KB` | server | unset (off) | Read-only `/api/dsl/*` (schema, tool kinds, version) and `POST /api/dsl/validate` |
 | `GATEWAY_PUBLIC_DSL` | gateway | unset (off; enable with `on`) | Public, read-only DSL KB routes |
 

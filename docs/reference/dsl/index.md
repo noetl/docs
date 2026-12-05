@@ -12,8 +12,12 @@ noetl/server v3.165.5 (`orchestrate-core`, unchanged in substance since v3.161.2
 noetl/worker v6.19.2, noetl/tools v4.7.3 and noetl/cli v6.4.5.
 
 - **Exact grammar:** the [Generated DSL reference](./generated/) is rendered from the
-  Rust types the server parses with. When this page and the generated pages disagree,
-  the generated pages win.
+  Rust types the server parses with. When this page and the generated pages disagree
+  about field shape, the generated pages win. Tool-kind **admission** is the exception
+  until those pages are regenerated: they were generated from
+  [noetl/server@748c64d](https://github.com/noetl/server/commit/748c64d617886ce5f808ef789854474b3811514f)
+  (orchestrate-core 0.1.0) and still list retired kinds as enabled. The list in
+  [Tool kinds](#tool-kinds) matches server v4.0.0.
 - **Long form:** [The NoETL Book](https://book.noetl.dev), Chapters 4 to 7, explains every
   construct with examples that CI runs or validates.
 - A running server reports the grammar it serves at `GET /api/dsl/version`.
@@ -96,21 +100,47 @@ The server's validator (`validate_playbook`, `src/playbook/parser.rs`) also requ
 - unique step names, and every `next` target must exist;
 - **no `case:` blocks**: they are refused with a message pointing to `step.when` and
   `next[].when`;
-- every `tool.kind` must be a known kind. A gated kind (`mcp`, `agent`) is refused unless
-  its server flag is on, and the error names the flag (`validate_tool_kinds`,
-  `src/services/catalog.rs`).
+- every `tool.kind` must be a known kind the server admits. Server v4.0.0 rejects a
+  retired kind (`iterator`, `playbooks`, `secrets`, `snowflake_transfer`, `gateway`,
+  `gcs`) with the hint from `ToolKind::retirement()`. A gated kind (`mcp`, `agent`) is
+  refused unless its flag is the exact string `true`, and the error names the flag
+  (`ToolKind::admission_error` in `orchestrate-core/src/playbook.rs`).
 
 There is no special `end` step. A step with no `next` ends its branch.
 
 ## Tool kinds
 
-The kinds the parser accepts are listed, with their gates, in
-[Generated: Tool kinds](./generated/tool-kinds). Enabled by default: `artifact`,
-`container`, `duckdb`, `ducklake`, `gateway`, `gcs`, `http`, `iterator`, `nats`, `noop`,
-`playbook`, `playbooks`, `postgres`, `python`, `rhai`, `script`, `secrets`, `shell`,
-`snowflake`, `snowflake_transfer`, `subscription`, `task_sequence`, `transfer`, `wasm`
-and `workbook`. `mcp` needs `NOETL_TOOL_KIND_MCP=true`; `agent` needs
-`NOETL_TOOL_KIND_AGENT=true` on the server and `NOETL_WORKER_AGENT_TOOL=true` on the worker.
+Admission below is from server v4.0.0 (`enabled_tool_kinds` and `tool_kinds` in
+`orchestrate-core/schema/dsl-manifest.json`, which `ToolKind::retirement()` and
+`ToolKindGates` produce). The rest of this page was checked against server v3.165.5.
+
+Enabled with the default gates (every gate closed): `artifact`, `container`, `duckdb`,
+`ducklake`, `http`, `nats`, `noop`, `playbook`, `postgres`, `python`, `rhai`, `script`,
+`shell`, `snowflake`, `subscription`, `task_sequence`, `transfer`, `wasm`, and
+`workbook`.
+
+`mcp` and `agent` are flag-gated, not retired. Both default to off. Only the exact
+string `true` opens the gate.
+
+| Kind | Server flag | Default | Worker |
+|---|---|---|---|
+| `mcp` | `NOETL_TOOL_KIND_MCP` | off | Any worker, once the server admits it |
+| `agent` | `NOETL_TOOL_KIND_AGENT` | off | Also needs `NOETL_WORKER_AGENT_TOOL=true` (default off) |
+
+Retired, and rejected at registration with no override:
+
+| Kind | Replacement |
+|---|---|
+| `iterator` | use `loop:` on the step |
+| `playbooks` | use `kind: playbook` |
+| `secrets` | use a `keychain:` entry |
+| `snowflake_transfer` | use `kind: transfer` |
+| `gateway` | use `kind: http` |
+| `gcs` | no worker implements it; no direct replacement |
+
+Pages for each kind are in the [tools overview](/docs/reference/tools/). The
+[generated tool-kinds page](./generated/tool-kinds) still marks the retired kinds as
+enabled. Do not treat that table as the v4.0.0 admission list.
 
 ## `next`: four forms
 

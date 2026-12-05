@@ -8,12 +8,18 @@ description: Call Model Context Protocol servers from NoETL playbook executions
 
 `kind: mcp` lets a NoETL worker call a Model Context Protocol server from inside a playbook execution. This keeps MCP activity in the normal NoETL audit path: the user or scheduler starts a playbook, the server issues a command, the worker calls the MCP server, and the result is recorded in `noetl.event`, `noetl.command`, and the `noetl.execution` projection.
 
-:::warning[Gated kind]
-The server refuses `kind: mcp` unless it runs with `NOETL_TOOL_KIND_MCP=true`; with the
-gate off, registration fails with `tool kind 'mcp' is recognised but disabled on this
-server`. Any noetl/worker runs the kind once the server admits it. Source:
-`orchestrate-core/schema/dsl-manifest.json` (server v3.165.5) and
-`noetl-tools/src/tools/mcp.rs` (4.7.1).
+:::warning[Flag-gated, off by default]
+`kind: mcp` is not retired. Server v4.0.0 accepts it only when `NOETL_TOOL_KIND_MCP` is
+the exact string `true`. The default is off (`ToolKindGates::OFF`). With the flag unset,
+registration and `/api/dsl/validate` fail with the message below. Any noetl/worker runs
+the kind once the server admits it; there is no separate worker flag. Source:
+`ToolKindGates` and `ToolKind::availability_note` in
+[orchestrate-core/src/playbook.rs](https://github.com/noetl/server/blob/v4.0.0/orchestrate-core/src/playbook.rs)
+([v4.0.0](https://github.com/noetl/server/releases/tag/v4.0.0)).
+
+```text
+step '<name>' uses tool kind 'mcp', which is recognised but disabled on this server; NOETL_TOOL_KIND_MCP=true enables it
+```
 :::
 
 The GUI terminal should use this pattern for operational commands. It should launch an agent playbook and render the resulting execution, rather than calling MCP servers directly from the browser.

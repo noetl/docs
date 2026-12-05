@@ -1,5 +1,23 @@
 # Loops in steps
 
+:::warning[kind: iterator is retired]
+Server v4.0.0 rejects `kind: iterator`. Use `loop:` on the step. See
+[iterator (retired)](/docs/reference/tools/iterator).
+
+```yaml
+# Before — rejected
+- step: per_city
+  tool:
+    kind: iterator
+
+# After — the loop below
+- step: per_city
+  loop:
+    in: "{{ workload.cities }}"
+    iterator: city
+```
+:::
+
 Iteration is a step modifier, `loop:`, not a step type:
 
 ```yaml

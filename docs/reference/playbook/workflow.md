@@ -8,6 +8,7 @@ tools (v4.7.3) do not implement. What differs:
 - Policy rules see `output` (`status`, `data`, `error`) and `_attempt`, not `outcome`; there is no `_prev` (`task_sequence.rs`).
 - There is no `step.done` / `step.failed` event to route on. `event.name` is set only for a loop step's arcs, to `loop.done`; other arcs route on `output` (`orchestrate-core/src/orchestrator.rs`). A failed step does not follow its `next` arcs.
 - `step.when`, `spec.next_mode` and root `vars` are in the grammar (root `vars` is parsed but unused); the claim that they were removed is wrong.
+- `kind: iterator` is retired in server v4.0.0. Iteration is `loop:` on the step, not a step type. See [iterator (retired)](/docs/reference/tools/iterator).
 
 For what runs today, use the [DSL overview](/docs/reference/dsl/), the
 [Generated DSL reference](/docs/reference/dsl/generated/) and

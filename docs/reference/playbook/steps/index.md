@@ -6,7 +6,9 @@ A step has no `type:`. What it does depends on its `tool.kind`. A step is built 
   worker;
 - `when`: a guard; the step is skipped when it renders false;
 - `loop`: optional fan-out over `in`, with `iterator` naming the item and
-  `spec.mode` (`sequential`, `parallel` or `cursor`);
+  `spec.mode` (`sequential`, `parallel` or `cursor`). `kind: iterator` is retired in
+  server v4.0.0; the hint is to use `loop:` on the step
+  ([iterator](/docs/reference/tools/iterator));
 - `set`: values written after the step (for example `ctx.total: "{{ output.data.n }}"`);
 - `next`: the routing (`next.arcs[]` with optional `when`, and `next.spec.mode`).
 

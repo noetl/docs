@@ -1,50 +1,83 @@
 ---
 sidebar_position: 0
 title: Tools Overview
-description: Which tool kinds the server accepts, which ones a worker can run, and how a step calls them
+description: Which tool kinds server v4.0.0 admits, which are flag-gated or retired, and how a step calls them
 ---
 
 # NoETL Tools Reference
 
-A step does its work through `tool:`. The tool's `kind` picks the executor. This page
-describes the runtime as it is in the code today:
+A step does its work through `tool:`. The tool's `kind` picks the executor.
 
-- the server's parser, from **noetl/server v3.165.5**;
-- the executors, from **noetl-tools 4.7.1**, which **noetl/worker v6.19.2** pins exactly.
+- **Admission** is from **noetl/server v4.0.0**: `ToolKind::retirement()` and
+  `ToolKindGates` in
+  [orchestrate-core/src/playbook.rs](https://github.com/noetl/server/blob/v4.0.0/orchestrate-core/src/playbook.rs)
+  ([v4.0.0 release](https://github.com/noetl/server/releases/tag/v4.0.0)).
+- **Executors** below are from **noetl-tools 4.7.1**, which **noetl/worker v6.19.2** pins.
   noetl-tools 4.7.3 has the same tool config fields.
 
-## Accepted kinds and executable kinds
+## Admitted by default
 
-The server and the worker keep separate lists. The server accepts a playbook whose
-`kind` is in its list, and the worker then needs a registered tool of that name.
+These kinds are in `enabled_tool_kinds` with the default gates (every gate closed).
 
-| Kind | Server accepts | Worker runs it | Page |
-|---|---|---|---|
-| `http` | yes | yes | [HTTP](/docs/reference/tools/http) |
-| `postgres` | yes | yes | [Postgres](/docs/reference/tools/postgres) |
-| `python` | yes | yes | [Python](/docs/reference/tools/python) |
-| `duckdb` | yes | yes (image built with DuckDB) | [DuckDB](/docs/reference/tools/duckdb) |
-| `ducklake` | yes | yes, as an alias of `duckdb` | [DuckLake](/docs/reference/tools/ducklake) |
-| `snowflake` | yes | yes | [Snowflake](/docs/reference/tools/snowflake) |
-| `transfer` | yes | yes | [Transfer](/docs/reference/tools/transfer) |
-| `container` | yes | yes (Kubernetes Job plus callback) | [Container](/docs/reference/tools/container) |
-| `nats` | yes | yes | [NATS](/docs/reference/tools/nats) |
-| `artifact` | yes | yes, `action: get` only | [Artifact](/docs/reference/tools/artifact_tool) |
-| `rhai`, `shell`, `noop`, `script`, `playbook`, `task_sequence`, `subscription` | yes | yes | see below |
-| `wasm` | yes | yes, on a worker built with the `wasm-plugin` feature (the default) | |
-| `workbook` | yes | resolved by the server before dispatch | [Workbook](/docs/reference/playbook/workbook) |
-| `mcp` | only with `NOETL_TOOL_KIND_MCP=true` | yes | [MCP](/docs/reference/tools/mcp) |
-| `agent` | only with `NOETL_TOOL_KIND_AGENT=true` | only with `NOETL_WORKER_AGENT_TOOL=true` | |
-| `gcs`, `gateway`, `iterator`, `secrets`, `snowflake_transfer`, `playbooks` | yes | **no** | [GCS](/docs/reference/tools/gcs) |
+| Kind | Worker runs it | Page |
+|---|---|---|
+| `http` | yes | [HTTP](/docs/reference/tools/http) |
+| `postgres` | yes | [Postgres](/docs/reference/tools/postgres) |
+| `python` | yes | [Python](/docs/reference/tools/python) |
+| `duckdb` | yes (image built with DuckDB) | [DuckDB](/docs/reference/tools/duckdb) |
+| `ducklake` | yes, as an alias of `duckdb` | [DuckLake](/docs/reference/tools/ducklake) |
+| `snowflake` | yes | [Snowflake](/docs/reference/tools/snowflake) |
+| `transfer` | yes | [Transfer](/docs/reference/tools/transfer) |
+| `container` | yes (Kubernetes Job plus callback) | [Container](/docs/reference/tools/container) |
+| `nats` | yes | [NATS](/docs/reference/tools/nats) |
+| `artifact` | yes, `action: get` only | [Artifact](/docs/reference/tools/artifact_tool) |
+| `rhai`, `shell`, `noop`, `script`, `playbook`, `task_sequence`, `subscription` | yes | see below |
+| `wasm` | yes, on a worker built with the `wasm-plugin` feature (the default) | |
+| `workbook` | resolved by the server before dispatch | [Workbook](/docs/reference/playbook/workbook) |
 
-The last row matters: a playbook that uses one of those kinds registers and starts, and the
-step then fails on the worker with `Tool not found: <kind>`. The worker registry is
-`create_default_registry()` in `noetl-tools/src/tools/mod.rs`, plus `mcp` and the optional
-`agent` in `worker/src/executor/command.rs`. The server list is `enabled_tool_kinds` in
-`orchestrate-core/schema/dsl-manifest.json`.
+The worker registry is `create_default_registry()` in `noetl-tools/src/tools/mod.rs`, plus
+`mcp` and the optional `agent` in `worker/src/executor/command.rs`. The worker also
+registers `provider` and `result_fetch`, but the server does not accept those kinds, so a
+playbook cannot reach them.
 
-The worker also registers `provider` and `result_fetch`, but the server does not accept
-those kinds, so a playbook cannot reach them.
+## Flag-gated kinds
+
+`mcp` and `agent` are not retired. Both default to **off**. The server enables a kind
+only when its variable is the exact string `true` (`ToolKindGates::from_lookup`). Any
+other value, including unset, leaves the kind refused. Changing a flag needs a restart.
+
+| Kind | Server flag | Default | What else is required | Page |
+|---|---|---|---|---|
+| `mcp` | `NOETL_TOOL_KIND_MCP` | off | Any noetl/worker runs it once the server admits it. No worker flag. | [MCP](/docs/reference/tools/mcp) |
+| `agent` | `NOETL_TOOL_KIND_AGENT` | off | Worker must also start with `NOETL_WORKER_AGENT_TOOL=true` (default off). The shared pool refuses `framework: claude-code`. A playbook-bound `tools:` entry also needs `NOETL_WORKER_AGENT_PLAYBOOK_TOOLS=true` on the worker. | [Agent](/docs/reference/tools/agent) |
+
+When the server flag is off, registration and `/api/dsl/validate` fail with:
+
+```text
+step '<name>' uses tool kind '<kind>', which is recognised but disabled on this server; <FLAG>=true enables it
+```
+
+## Retired in server v4.0.0
+
+Server v4.0.0 rejects these kinds at registration, `/api/dsl/validate`, and
+`/api/dsl/tools`. There is no override. Each kind stays in the enum, so a stored command
+that names it still decodes, but a playbook that uses it is not admitted. The hints below
+are the exact strings from `ToolKind::retirement()`.
+
+| Kind | Replacement | Page |
+|---|---|---|
+| `iterator` | use `loop:` on the step | [iterator](/docs/reference/tools/iterator) |
+| `playbooks` | use `kind: playbook` | [playbooks](/docs/reference/tools/playbooks) |
+| `secrets` | use a `keychain:` entry | [secrets](/docs/reference/tools/secrets) |
+| `snowflake_transfer` | use `kind: transfer` | [snowflake_transfer](/docs/reference/playbook/tools/snowflake_transfer_quickstart) |
+| `gateway` | use `kind: http` | [gateway](/docs/reference/tools/gateway) |
+| `gcs` | no worker implements it; no direct replacement | [gcs](/docs/reference/tools/gcs) |
+
+The admission error is:
+
+```text
+step '<name>' uses tool kind '<kind>', which no worker executes (retired); <hint>.
+```
 
 ## One tool or a tool list
 

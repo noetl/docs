@@ -6,6 +6,28 @@ description: Loop over collections using the step loop attribute (iter-scoped st
 
 # Loop Iteration 
 
+:::warning[kind: iterator is retired]
+Server v4.0.0 rejects the tool kind `iterator`. The replacement is `loop:` on the step.
+A playbook that still uses `kind: iterator` is refused at registration. This page
+documents `loop:`. See [iterator (retired)](/docs/reference/tools/iterator) for the
+before and after.
+
+```yaml
+# Before — rejected
+- step: each_id
+  tool:
+    kind: iterator
+
+# After
+- step: each_id
+  loop:
+    in: "{{ workload.ids }}"
+    iterator: id
+  tool:
+    kind: http
+```
+:::
+
 :::caution[Not the current runtime]
 This page was written as a design document, partly for the retired Python runtime, and
 describes constructs that the current server (noetl/server v3.165.5), worker (v6.19.2) and

@@ -49,7 +49,7 @@ tool:
 | `inline` | Script content provided directly |
 | `local` | Script content from local variable |
 | `http` | Script fetched from HTTP URL |
-| `gcs` | Script from Google Cloud Storage (requires auth) |
+| `gcs` | Script from Google Cloud Storage (requires auth). This is a script source type, not `kind: gcs`, which server v4.0.0 rejects with no direct replacement. |
 | `s3` | Script from AWS S3 (requires auth) |
 
 ## Examples

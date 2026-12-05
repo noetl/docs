@@ -24,8 +24,10 @@ Complete integration playbooks are available in the repository:
 
 ### Cloud Storage
 - **DuckDB + GCS**: Analytics over files in cloud storage, with DuckDB's own `gs://` support
-- **Google Cloud Storage**: the server accepts `kind: gcs`, but the worker has no `gcs`
-  executor yet, so such a step fails; use DuckDB, `http` with `gcp_adc` auth, or Python
+- **Google Cloud Storage**: server v4.0.0 rejects `kind: gcs`. The hint is
+  "no worker implements it; no direct replacement". See the
+  [GCS tool page](/docs/reference/tools/gcs). Reading a script from `gs://` is
+  `source.type: gcs` on `kind: python`, which is not the retired kind.
 
 ### Quantum Workloads
 - **Quantum Networking Runner**: Bell-state workflow via NVIDIA simulator mode or IBM Runtime API mode
