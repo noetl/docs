@@ -7,12 +7,12 @@ description: Every NoETL playbook construct and field, generated from the parser
 # Grammar
 
 :::info[Generated]
-Generated from [noetl/server@748c64d61788](https://github.com/noetl/server/tree/748c64d617886ce5f808ef789854474b3811514f/orchestrate-core/schema) (orchestrate-core 0.1.0). **Do not edit**: change the Rust types and regenerate. Machine-readable copies live on [noetl.ai](https://noetl.ai).
+Generated from [noetl/server@5d1cd6fdbe33](https://github.com/noetl/server/tree/5d1cd6fdbe33a838b6f644b72519dd64b601fc34/orchestrate-core/schema) (orchestrate-core 0.2.1). **Do not edit**: change the Rust types and regenerate. Machine-readable copies live on [noetl.ai](https://noetl.ai).
 :::
 
 ## Playbook
 
-NoETL playbook grammar (noetl.io/v2), generated from the Rust authoring types in noetl-orchestrate-core 0.1.0. Permissive like the parser (unknown keys are not rejected); `tool.kind` is closed to the kinds this server accepts. Semantic rules (a `start` step, unique step names, existing `next` targets) are enforced by the server's validator, not by this schema.
+NoETL playbook grammar (noetl.io/v2), generated from the Rust authoring types in noetl-orchestrate-core 0.2.1. Permissive like the parser (unknown keys are not rejected); `tool.kind` is closed to the kinds this server accepts. Semantic rules (a `start` step, unique step names, existing `next` targets) are enforced by the shared validator (noetl-orchestrate-core `parse`, used by the server and the CLI), not by this schema.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -60,7 +60,7 @@ Tool specification with tool.kind pattern. All execution-specific fields live un
 | `code` | string |  | Python code (for python tool). |
 | `command` | any |  | Command for the tool runtime. Two shapes share this key and the type must accept both, so it is `serde_json::Value` (same treatment as `args` above): - **Scalar string** — shell / db tools (`command: "echo hi"`, `command: "SELECT 1"`).  The db tools accept it via a `#[serde(alias = "command")]` on their `query` field. - **Array of strings** — the `container` tool kind, K8s-Job style (`command: ["/bin/sh", "-c"]`), which the worker's `ContainerConfig.command: Option<Vec<String>>` consumes. Before noetl/ai-meta#81 this was `Option<String>`, which made the `container` tool impossible to execute: an array failed the `ToolSpec` deserialise server-side ("data did not match any variant of untagged enum ToolDefinition"), and a scalar cleared the server only to be rejected by the worker ("expected a sequence").  Carrying the raw `Value` lets the array pass through to the worker unchanged while scalars stay JSON strings for the shell / db consumers. |
 | `connection` | string |  | Connection string or credential reference. |
-| `eval` | list of [EvalEntry](#evalentry) (optional) |  | Tool-level flow control (canonical format). Evaluated after tool execution. |
+| `eval` | list of [EvalEntry](#evalentry) (optional) |  | Deprecated and inert: validated, but no runtime evaluates it, so its conditions, retries, jumps and `set_vars` have no effect. Use a task's `spec.policy.rules` inside a tool pipeline instead. |
 | `headers` | map of string (optional) |  | HTTP headers. |
 | `libs` | any |  | Libraries/dependencies. |
 | `method` | string |  | HTTP method (for http tool). |
@@ -85,7 +85,7 @@ One of: [EvalCondition](#evalcondition) \| object
 
 ## EvalCondition
 
-Eval condition for per-task flow control. Evaluated after each tool execution.
+Eval condition (deprecated and inert: part of `tool.eval`, which no runtime evaluates; use a task's `spec.policy.rules` instead).
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -159,17 +159,17 @@ The claim block of a `mode: cursor` loop — a SQL tool that atomically leases a
 
 ## NextSpec
 
-Next step specification - supports multiple formats for compatibility. **Variant order is load-bearing.** `#[serde(untagged)]` tries variants top to bottom, and serde deserializes a YAML *sequence* into a struct positionally — so if `Router` (a struct) came first it would greedily eat the list form `next: [{step: x}]` into a `NextRouter` with `spec` taken from element 0 and `arcs` defaulting to `[]`, silently dropping every target (and defeating the unknown-step validation in `validate_next_refs`). The sequence-shaped variants are therefore declared before the struct `Router`, which is reached only for the canonical map form `{ spec, arcs }`.
+Next step specification - supports multiple formats for compatibility: a step name, a list of step names, a list of `{ step, when?, args? }` targets, or a router map `{ spec?, arcs? }`. A router with no `arcs` is an empty router (it dispatches nothing), except a map with `step` and no `arcs`, which is rejected. A list is never read as a router.
 
 One of: list of [CanonicalNextTarget](#canonicalnexttarget) \| list of string \| string \| [NextRouter](#nextrouter)
 
 ## NextRouter
 
-Canonical v10 next router format with spec and arcs.
+Canonical v10 next router format with spec and arcs. A map with `step` but no `arcs` is refused (with or without `spec`): write a single target as `next: [{step: end}]` or `next: {arcs: [{step: end}]}`.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `arcs` | list of [NextArc](#nextarc) |  | List of arcs (outgoing transitions). |
+| `arcs` | list of [NextArc](#nextarc) |  | List of arcs (outgoing transitions). Optional: a missing `arcs` is an empty router, unless the map has `step` (then it is rejected). |
 | `spec` | [NextRouterSpec](#nextrouterspec) (optional) |  | Router specification (mode: exclusive/inclusive). |
 
 ## NextRouterSpec
@@ -264,4 +264,4 @@ Reusable task definition in workbook.
 
 Supported tool kinds.
 
-One of: `http`, `postgres`, `duckdb`, `ducklake`, `python`, `workbook`, `playbook`, `playbooks`, `secrets`, `iterator`, `container`, `script`, `snowflake`, `transfer`, `snowflake_transfer`, `gcs`, `gateway`, `nats`, `shell`, `artifact`, `noop`, `task_sequence`, `rhai` \| `"subscription"` \| `"wasm"`
+One of: `http`, `postgres`, `duckdb`, `ducklake`, `python`, `workbook`, `playbook`, `container`, `script`, `snowflake`, `transfer`, `nats`, `shell`, `artifact`, `noop`, `task_sequence`, `rhai` \| `"subscription"` \| `"wasm"`

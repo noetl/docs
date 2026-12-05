@@ -7,7 +7,7 @@ description: Every tool.kind the NoETL parser accepts, and which are behind a fl
 # Tool kinds
 
 :::info[Generated]
-Generated from [noetl/server@748c64d61788](https://github.com/noetl/server/tree/748c64d617886ce5f808ef789854474b3811514f/orchestrate-core/schema) (orchestrate-core 0.1.0). **Do not edit**: change the Rust types and regenerate. Machine-readable copies live on [noetl.ai](https://noetl.ai).
+Generated from [noetl/server@5d1cd6fdbe33](https://github.com/noetl/server/tree/5d1cd6fdbe33a838b6f644b72519dd64b601fc34/orchestrate-core/schema) (orchestrate-core 0.2.1). **Do not edit**: change the Rust types and regenerate. Machine-readable copies live on [noetl.ai](https://noetl.ai).
 :::
 
 Enabled under default gates. A gated kind is rejected at registration unless its flag is
@@ -21,23 +21,23 @@ reported by workers, not by the parser.
 | `container` | yes |  |
 | `duckdb` | yes |  |
 | `ducklake` | yes |  |
-| `gateway` | yes |  |
-| `gcs` | yes |  |
+| `gateway` | no |  |
+| `gcs` | no |  |
 | `http` | yes |  |
-| `iterator` | yes |  |
+| `iterator` | no |  |
 | `mcp` | no | `NOETL_TOOL_KIND_MCP` |
 | `nats` | yes |  |
 | `noop` | yes |  |
 | `playbook` | yes |  |
-| `playbooks` | yes |  |
+| `playbooks` | no |  |
 | `postgres` | yes |  |
 | `python` | yes |  |
 | `rhai` | yes |  |
 | `script` | yes |  |
-| `secrets` | yes |  |
+| `secrets` | no |  |
 | `shell` | yes |  |
 | `snowflake` | yes |  |
-| `snowflake_transfer` | yes |  |
+| `snowflake_transfer` | no |  |
 | `subscription` | yes |  |
 | `task_sequence` | yes |  |
 | `transfer` | yes |  |
