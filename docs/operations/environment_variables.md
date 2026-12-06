@@ -63,10 +63,16 @@ track the reconciliation in
 
 Worth knowing, because it changes how you search for a variable:
 
-- **Server** — one struct, `AppConfig`, populated by `envy::prefixed("NOETL_")`.
+- **Server** — mostly one struct, `AppConfig`, populated by `envy::prefixed("NOETL_")`.
   A field `foo` is set by `NOETL_FOO`. There is usually **no string literal**
   for the variable name anywhere in the source, so grepping for
   `env::var("NOETL_FOO")` finds nothing even when the variable is live.
+  Many switches are also read directly, with the name as a constant: the
+  instance registry and its features in `src/instances/`, and, since server
+  4.9.0, the default-off operational flags declared as `OffFlag`s in
+  `src/env_flag.rs`. That file's `FLAGS` table is an inventory of every
+  repo-owned boolean read site and how each one parses its value; gates keep
+  their own parsing, so check a flag's row before assuming `yes` or `on` works.
 - **Worker** — reads directly, largely through typed helpers
   (`env_bool`, `env_u32`, `env_addr`, …), so the literal name *is* in the source.
 - **Gateway** — reads directly.

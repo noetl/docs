@@ -26,10 +26,24 @@ Pydantic, `.env`, `NOETL_APP_NAME`, `NOETL_ENABLE_UI`, `POSTGRES_DB`,
 | `NOETL_COMMAND_BUS` | (set `ehdb`) | Command-bus transport: `ehdb` (or `shadow`); `nats` is refused (`src/command_bus.rs`) |
 | `NOETL_COMMAND_BUS_WRITER_ADDRS` | unset | Per-shard writer ingest addresses, `0@host:port,1@host:port` |
 | `NOETL_POOL_ROUTES` | empty | `prefix=pool` pairs that route playbook paths to a command pool |
-| `NOETL_INTERNAL_API_TOKEN` | unset | Bearer token for internal endpoints (for example, gateway push ingress) |
+| `NOETL_INTERNAL_API_TOKEN` | unset | Bearer token for internal endpoints (for example, gateway push ingress). Since server 4.7.0 it is also the bearer the instance-enrollment admin routes require, and `NOETL_INSTANCE_TRUST=enroll` refuses to start without it |
 
 `AppConfig` has many more `NOETL_*` switches for rollouts and tuning (state builder, sharding,
 result storage, sweeps). Each one is documented on its field in `src/config/app.rs`.
+
+Not every switch is an `AppConfig` field. The instance registry and its 4.5–4.8 features
+(`NOETL_INSTANCE_STORE`, `NOETL_INSTANCE_TRUST=enroll`, `NOETL_INSTANCE_PUSH`, …) are read
+directly in `src/instances/`, all off by default; see
+[Server 4.5–4.9 Operator Notes](./server-4.5-4.9.md).
+
+:::note[Boolean values (server 4.9.0)]
+Since server 4.9.0, the default-off operational flags that already accepted
+`1/true/yes/on` (and `0/false/no/off`) share one parser, `OffFlag` in `src/env_flag.rs`:
+trimmed, case-insensitive, and an unrecognised value reads as off with one warning. Only those
+12 variables were moved. Trust, auth, credential and route gates keep their own parsing; for
+example `NOETL_INSTANCE_REGISTRY` still needs exactly `true`. The `AppConfig` fields are
+unchanged.
+:::
 
 ### Database
 

@@ -59,6 +59,15 @@ NoETL is available through multiple distribution channels:
 
 For production deployments, NoETL runs as a Kubernetes service with PostgreSQL backend.
 
+:::warning[Pin the server image version]
+The server image is `ghcr.io/noetl/server:<version>`. Version tags from 4.4.1 on (including
+4.5.0–4.9.0) are multi-arch, `linux/amd64` and `linux/arm64`. Do not rely on `:latest`: it is
+not updated by every release. It lagged on 3.165.5 until 2026-12-06 11:32 AM PT
+(America/Los_Angeles), when it was moved to 4.9.0. Use an explicit tag such as
+`ghcr.io/noetl/server:4.9.0`. See
+[Server 4.5–4.9 Operator Notes](/docs/operations/server-4.5-4.9).
+:::
+
 ### Prerequisites
 
 - Podman
