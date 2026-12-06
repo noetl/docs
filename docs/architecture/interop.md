@@ -28,6 +28,14 @@ feature existed.
 | `/api/agents/*`: playbooks as agents with completion callbacks (`NOETL_AGENT_ENDPOINT`) | server | 3.155.0 |
 | `/api/instances/*`: registry, discovery and pull-based handoff (`NOETL_INSTANCE_REGISTRY`) | server | 3.156.0 |
 | Embedded ehgraph pinned to `f200516` (Cypher, transactions, the subgraph fix) | server | 3.156.2 |
+| Durable instance inbox (`NOETL_INSTANCE_STORE=postgres`, off by default) | server | 4.5.0 |
+| Enrollment tokens (`NOETL_INSTANCE_TRUST=enroll`, off by default) | server | 4.7.0 |
+| Push delivery to `reach: push` instances (`NOETL_INSTANCE_PUSH`, off by default) | server | 4.8.0 |
+| Discovery and catalog peer lookups hide peers that are not trusted now | server | 4.8.1 |
+
+The 4.5.0–4.8.1 rows were checked against noetl/server **v4.9.0** (`added5b`) and are
+described in [Durable inbox, enrollment and push](#durable-inbox-enrollment-and-push)
+below.
 
 ## Local runtime changes (CLI)
 
@@ -189,7 +197,8 @@ connectivity:
 - The submitter gets the result by polling, or by callback to an origin in
   `NOETL_AGENT_CALLBACK_ORIGINS`.
 - The registry and the task board are soft state: they live in memory, not
-  in the event log.
+  in the event log. Since server 4.5.0 the task board can be made durable in
+  Postgres with `NOETL_INSTANCE_STORE=postgres` (off by default; see below).
 
 The CLI side:
 
@@ -222,6 +231,35 @@ embedded ehgraph running, the server projects the registry into ehgraph
 The graph can then be read through ehgraph's tools or
 [Cypher](/docs/getting-started/architecture#ehgraph-topology-graph).
 
+## Durable inbox, enrollment and push
+
+Three later slices extend the registry. The durable inbox, enrollment tokens and push
+delivery are each **off by default** and have their own switch. The 4.8.1 trust filter has
+no switch; it applies whenever the registry is mounted.
+Checked against noetl/server v4.9.0 (`src/instances/store.rs`, `enroll.rs`, `gate.rs`,
+`mod.rs`). Operator detail, including every route and limit, is in
+[Server 4.5–4.9 Operator Notes](/docs/operations/server-4.5-4.9).
+
+- **Durable inbox** (4.5.0, server#567). `NOETL_INSTANCE_STORE=postgres` writes every
+  task-board change through to `noetl.instance_tasks` and rebuilds the board from it at
+  start-up. Unset, empty or `memory` keeps the in-memory board; any other value refuses
+  start-up. Submits are written pending, then accepted, and only then acknowledged (a failed
+  write returns 503); retired tasks get tombstones; each 15-second sweep reconciles rows
+  written by another process. Run one active control-plane replica with it on.
+- **Enrollment tokens** (4.7.0, server#568). `NOETL_INSTANCE_TRUST=enroll` trusts ids
+  enrolled with a token (default one use, configurable up to 100) in addition to `NOETL_INSTANCE_TRUSTED_IDS`. An operator
+  mints tokens at `POST /api/runtime/instances/enrollments` with `NOETL_INTERNAL_API_TOKEN`;
+  the instance redeems one with a signed `POST /api/instances/enroll`. The server refuses to
+  start with `enroll` unless `NOETL_INTERNAL_AUTH_MODE=enforce` and the token are set.
+  Enrollments persist only with the Postgres store.
+- **Push delivery** (4.8.0, server#569). With `NOETL_INSTANCE_PUSH=true` and the endpoint's
+  origin in `NOETL_INSTANCE_PUSH_ORIGINS`, a `reach: push` instance receives new tasks at its
+  endpoint with a per-registration bearer. A failed push goes back to the pull inbox, so pull
+  keeps working for every instance.
+- **Untrusted peers hidden** (4.8.1, server#635). Discovery, the operator listing and catalog
+  peer lookups filter through the trust gate, so an enrolled peer whose trust cannot be
+  confirmed is not shown or sent catalog traffic.
+
 ## Flags
 
 Server and gateway flags are strict: only the exact value `true` (or `on`,
@@ -235,9 +273,13 @@ Deployments set their own values.
 | `NOETL_AGENT_ENDPOINT` | server | unset (off) | Mounts `/api/agents/*` |
 | `NOETL_AGENT_CALLBACK_ORIGINS` | server | empty | Allowed callback origins. Empty refuses every callback |
 | `NOETL_INSTANCE_REGISTRY` | server | unset (off) | Mounts `/api/instances/*` |
-| `NOETL_INSTANCE_TRUST` | server | `allowlist` | `open` is for development only |
+| `NOETL_INSTANCE_TRUST` | server | `allowlist` | `open` is for development only. `enroll` (4.7.0) adds token enrollment and needs `NOETL_INTERNAL_AUTH_MODE=enforce` and `NOETL_INTERNAL_API_TOKEN` |
 | `NOETL_INSTANCE_TRUSTED_IDS` | server | empty | Instance ids allowed to register. Empty admits nobody |
 | `NOETL_INSTANCE_AUDIENCE` | server | `noetl` | The audience every signed request must name |
+| `NOETL_INSTANCE_STORE` | server | `memory` | `postgres` makes the task board (and enrollments) durable (4.5.0). Any other value refuses start-up |
+| `NOETL_INSTANCE_PUSH` | server | unset (off) | Push new tasks to `reach: push` instances (4.8.0) |
+| `NOETL_INSTANCE_PUSH_ORIGINS` | server | empty | Origins a push may reach. Empty allows none |
+| `NOETL_INSTANCE_PUSH_CONCURRENCY` | server | `32` | Pushes in flight, server-wide (1–1024) |
 | `NOETL_EHGRAPH_TOPOLOGY_WRITER` | server | unset (off) | Projects the registry into ehgraph. Needs `NOETL_EHGRAPH_EMBEDDED=true` |
 | `NOETL_TOOL_KIND_MCP`, `NOETL_TOOL_KIND_AGENT` | server | unset (off). Only the exact string `true` enables the kind | Accept `kind: mcp` / `kind: agent`. These kinds are flag-gated, not retired. `agent` also needs `NOETL_WORKER_AGENT_TOOL=true` on the worker (default off) |
 | `NOETL_DSL_KB` | server | unset (off) | Read-only `/api/dsl/*` (schema, tool kinds, version) and `POST /api/dsl/validate` |
