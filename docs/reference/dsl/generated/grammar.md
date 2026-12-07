@@ -7,12 +7,12 @@ description: Every NoETL playbook construct and field, generated from the parser
 # Grammar
 
 :::info[Generated]
-Generated from [noetl/server@34cd5b022365](https://github.com/noetl/server/tree/34cd5b02236573080f2c3691f57b39f74f1b4859/orchestrate-core/schema) (orchestrate-core 0.2.2). **Do not edit**: change the Rust types and regenerate. Machine-readable copies live on [noetl.ai](https://noetl.ai).
+Generated from [noetl/server@111c8bcd8c13](https://github.com/noetl/server/tree/111c8bcd8c1313c925498feec44d4f910edc4bfa/orchestrate-core/schema) (orchestrate-core 0.3.4). **Do not edit**: change the Rust types and regenerate. Machine-readable copies live on [noetl.ai](https://noetl.ai).
 :::
 
 ## Playbook
 
-NoETL playbook grammar (noetl.io/v2), generated from the Rust authoring types in noetl-orchestrate-core 0.2.2. Permissive like the parser (unknown keys are not rejected); `tool.kind` is closed to the kinds this server accepts. Semantic rules (a `start` step, unique step names, existing `next` targets) are enforced by the shared validator (noetl-orchestrate-core `parse`, used by the server and the CLI), not by this schema.
+NoETL playbook grammar (noetl.io/v2), generated from the Rust authoring types in noetl-orchestrate-core 0.3.4. Permissive like the parser (unknown keys are not rejected); `tool.kind` is closed to the kinds this server accepts. Semantic rules (a `start` step, unique step names, existing `next` targets) are enforced by the shared validator (noetl-orchestrate-core `parse`, used by the server and the CLI), not by this schema.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -124,7 +124,7 @@ Loop runtime specification (canonical format).
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `frame` | [FrameSpec](#framespec) (optional) |  | Frame sizing/leasing policy (cursor mode only). |
-| `max_in_flight` | integer |  | Maximum concurrent iterations in parallel mode / frames in cursor mode. |
+| `max_in_flight` | integer \| string (optional) |  | Maximum concurrent iterations in parallel mode / frames in cursor mode. Parsed but not yet enforced by the orchestrator; a templated value is accepted but not validated. |
 | `mode` | [LoopMode](#loopmode) |  | Execution mode: sequential, parallel, or cursor. |
 
 ## LoopMode
@@ -139,13 +139,13 @@ Frame sizing / leasing policy for a `mode: cursor` loop. Only `max_rows` is load
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `heartbeat_seconds` | number |  |  |
-| `lease_seconds` | number |  |  |
-| `max_bytes` | integer |  |  |
-| `max_rows` | integer |  | Max rows claimed per frame (the claim SQL's `LIMIT {{ __frame_max_rows }}`). |
-| `max_seconds` | number |  |  |
+| `heartbeat_seconds` | number \| string (optional) |  | Parsed but not yet enforced by the orchestrator; a templated value is accepted but not validated. |
+| `lease_seconds` | number \| string (optional) |  | Parsed but not yet enforced by the orchestrator; a templated value is accepted but not validated. |
+| `max_bytes` | integer \| string (optional) |  | Parsed but not yet enforced by the orchestrator; a templated value is accepted but not validated. |
+| `max_rows` | integer \| string (optional) |  | Max rows claimed per frame (the claim SQL's `LIMIT {{ __frame_max_rows }}`). |
+| `max_seconds` | number \| string (optional) |  | Parsed but not yet enforced by the orchestrator; a templated value is accepted but not validated. |
 | `process` | string |  | `row` (default) binds `iter.<name>` to one row; `frame` is reserved. |
-| `row_concurrency` | integer |  | Rows of one frame to dispatch concurrently (1 = sequential within frame). |
+| `row_concurrency` | integer \| string (optional) |  | Rows of one frame to dispatch concurrently (1 = sequential within frame). |
 
 ## CursorClaim
 
