@@ -1360,6 +1360,12 @@ For quantum-cloud use, NoETL should treat QPU access as one compute adapter insi
 * Add serverless compute adapters for Cloud Run, Cloud Run Jobs, AWS ECS/Fargate/Lambda container paths, and Azure Container Apps where tasks are stateless and bounded.  
 * Add cost-aware placement metrics covering queue wait, egress, compute cost, storage class, serverless cold starts, and GPU/TPU/QPU provider queues.
 
+<div aria-hidden="true" className="anchor-alias">
+
+###### **H: Rust Migration Path and Unified Executor Roadmap**
+
+</div>
+
 # **Appendix H: Rust Migration Path and Unified Executor Roadmap**
 
 This appendix sets the technical-direction decision for moving the runtime hot path to Rust over the long term while protecting the production Python platform (`noetl/noetl` v2.103.x) that just shipped all seven phases of the v2 distributed-runtime spec. It is the binding plan for the work the next several quarters will execute against.
