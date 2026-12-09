@@ -20,7 +20,7 @@ Benchmark and performance results for each release are in the [worker benchmarks
 
 :::caution[NATS-era page]
 This page describes the `worker-pool` crate from the NATS era. The current worker is
-[noetl/worker](https://github.com/noetl/worker) v6.19.2. It claims commands from the EHDB command bus,
+[noetl/worker](https://github.com/noetl/worker) (v7.0.4; the details below were checked at v6.19.2). It claims commands from the EHDB command bus,
 not NATS: `NOETL_COMMAND_BUS=ehdb` and `NOETL_COMMAND_BUS_CLAIM_ADDR` are required, and `nats` is
 refused (noetl/ai-meta#212). `NATS_URL`/`NATS_STREAM`/`NATS_CONSUMER` are read only for opt-in
 playbook features, not for command delivery. For current variables see
