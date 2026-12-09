@@ -2,8 +2,8 @@
 
 :::caution[Not the current runtime]
 This page was written as a design document, partly for the retired Python runtime, and
-describes constructs that the current server (noetl/server v3.165.5), worker (v6.19.2) and
-tools (v4.7.3) do not implement. What differs:
+describes constructs that the Rust server, worker and tools did not implement when
+checked (noetl/server v3.165.5, worker v6.19.2, tools v4.7.3). What differs:
 
 - `step.when`, `spec.next_mode` and root `vars` are in the grammar (root `vars` is parsed but unused); the claim that they were removed is wrong.
 - `case:` blocks are refused by the server.

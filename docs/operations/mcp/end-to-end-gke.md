@@ -9,7 +9,7 @@ sidebar_position: 4
 :::warning[Legacy runbook: step 7 uses a removed endpoint]
 Step 7 calls `POST /api/mcp/mcp/kubernetes/lifecycle/deploy`. That
 lifecycle dispatcher belonged to the Python server, and the Rust noetl-server
-(v3.x, current 3.156.2) does not serve it. On the Rust server,
+(checked at 3.156.2; current release 4.10.1) does not serve it. On the Rust server,
 `/api/mcp/{path}` is an MCP endpoint, mounted only with
 `NOETL_MCP_SERVER=true`; see
 [Playbook-as-MCP-Server](../../architecture/playbook_as_mcp_server.md).

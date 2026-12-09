@@ -18,7 +18,7 @@ for the GKE variant, see
 [MCP End-to-End on GKE](../operations/mcp/end-to-end-gke.md).
 
 :::warning[Lifecycle and discover endpoints were removed]
-The Rust noetl-server (v3.x, current 3.156.2) does not serve these Python-server
+The Rust noetl-server (checked at 3.156.2; current release 4.10.1) does not serve these Python-server
 routes:
 - `POST /api/mcp/{path}/lifecycle/{verb}`
 - `POST /api/mcp/{path}/discover`

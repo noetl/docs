@@ -12,7 +12,7 @@ noetl-server can serve playbooks as tools over the
 can list and call them. This is the inverse of `tool: kind: mcp`, which calls
 *out* to a remote MCP server.
 
-This page describes noetl-server **3.154.0 and later** (current: 3.156.2) and
+This page describes noetl-server **3.154.0 and later** (checked at 3.156.2) and
 the gateway **3.21.0**. Both surfaces are **off by default**. For the
 release summary and the related agent and instance surfaces, see
 [Interop: MCP, Agents and Instances](./interop.md).

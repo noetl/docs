@@ -8,8 +8,8 @@ description: Reference-first result storage for NoETL DSL — NATS KV for small 
 
 :::caution[Not the current runtime]
 This page was written as a design document, partly for the retired Python runtime, and
-describes constructs that the current server (noetl/server v3.165.5), worker (v6.19.2) and
-tools (v4.7.3) do not implement. What differs:
+describes constructs that the Rust server, worker and tools did not implement when
+checked (noetl/server v3.165.5, worker v6.19.2, tools v4.7.3). What differs:
 
 - Policy rules see `output` (`status`, `data`, `error`) and `_attempt`, not `outcome`; there is no `_prev` (`task_sequence.rs`).
 - There is no step-level `sink:` or `save:` key; write results with a tool (for example a `postgres` item in a tool list).
