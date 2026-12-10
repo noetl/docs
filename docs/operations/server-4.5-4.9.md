@@ -33,7 +33,7 @@ otherwise leaves it alone. It lagged on **3.165.5** until 2026-12-06 11:32 AM PT
 (America/Los_Angeles), when assemble run 47691988956 moved it to **4.9.0** (index digest
 `sha256:d032fef3f1d25afd9740aeca55f4ac3099f650a739d590387ca2cfc8b3f010ae`, checked with
 `crane digest` the same day). Always pin an explicit tag, for example
-`ghcr.io/noetl/server:4.9.0`, and roll production by digest.
+`ghcr.io/noetl/server:4.10.1`, and roll production by digest.
 :::
 
 ## Instance registry features (4.5.0–4.8.1)
