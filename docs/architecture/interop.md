@@ -281,7 +281,7 @@ Deployments set their own values.
 | `NOETL_INSTANCE_PUSH_ORIGINS` | server | empty | Origins a push may reach. Empty allows none |
 | `NOETL_INSTANCE_PUSH_CONCURRENCY` | server | `32` | Pushes in flight, server-wide (1–1024) |
 | `NOETL_EHGRAPH_TOPOLOGY_WRITER` | server | unset (off) | Projects the registry into ehgraph. Needs `NOETL_EHGRAPH_EMBEDDED=true` |
-| `NOETL_TOOL_KIND_MCP`, `NOETL_TOOL_KIND_AGENT` | server | unset (off). Only the exact string `true` enables the kind | Accept `kind: mcp` / `kind: agent`. These kinds are flag-gated, not retired. `agent` also needs `NOETL_WORKER_AGENT_TOOL=true` on the worker (default off) |
+| `NOETL_TOOL_KIND_MCP`, `NOETL_TOOL_KIND_AGENT` | server | unset (off). From 4.10.0, `1`, `true`, `yes` or `on` (trimmed, any case) enables the kind; before 4.10.0, only the exact string `true` ([server#639](https://github.com/noetl/server/pull/639)) | Accept `kind: mcp` / `kind: agent`. These kinds are flag-gated, not retired. `agent` also needs `NOETL_WORKER_AGENT_TOOL=true` on the worker (default off) |
 | `NOETL_DSL_KB` | server | unset (off) | Read-only `/api/dsl/*` (schema, tool kinds, version) and `POST /api/dsl/validate` |
 | `GATEWAY_PUBLIC_DSL` | gateway | unset (off; enable with `on`) | Public, read-only DSL KB routes |
 
