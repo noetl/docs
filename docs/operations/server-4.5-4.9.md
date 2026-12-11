@@ -146,9 +146,15 @@ resulting value changed. Examples: `NOETL_CHAIN_ADVANCE`, `NOETL_EHDB_FLOOR_EXAC
 `NOETL_EHDB_EVENTLOG_MIRROR_ASYNC`. `NOETL_EHDB_ARCHIVE_ENABLED` and `NOETL_EHDB_PRUNE_ENABLED`
 use the same words but refuse an unknown value.
 
-:::warning[Gates keep their own parsing]
-Trust, auth, credential, code-admission and route-exposure flags were deliberately **not**
+:::warning[Gates keep their own parsing (4.5–4.9)]
+In 4.5–4.9, trust, auth, credential, code-admission and route-exposure flags were deliberately **not**
 moved. For example `NOETL_INSTANCE_REGISTRY` and `NOETL_INSTANCE_PUSH` still need exactly
 `true`; `yes` or `on` leaves them off. Do not assume every `NOETL_*` boolean accepts the
 shared vocabulary.
+
+From **4.10.0** ([server#639](https://github.com/noetl/server/pull/639)), the code-admission
+gates `NOETL_TOOL_KIND_MCP`, `NOETL_TOOL_KIND_AGENT` and `NOETL_CHAIN_CERT` read the shared
+vocabulary and fail closed: `1`, `true`, `yes` or `on` (trimmed, any case) turns them on, and
+any other value leaves them off. Other gates such as `NOETL_INSTANCE_REGISTRY` and
+`NOETL_INSTANCE_PUSH` still keep their own parsing.
 :::
