@@ -102,7 +102,8 @@ The server's validator (`validate_playbook`, `src/playbook/parser.rs`) also requ
 - every `tool.kind` must be a known kind the server admits. Server v4.0.0 rejects a
   retired kind (`iterator`, `playbooks`, `secrets`, `snowflake_transfer`, `gateway`,
   `gcs`) with the hint from `ToolKind::retirement()`. A gated kind (`mcp`, `agent`) is
-  refused unless its flag is the exact string `true`, and the error names the flag
+  refused unless its flag is the exact string `true` (from server v4.10.0, also `1`,
+  `yes` or `on`, trimmed, any case; [server#639](https://github.com/noetl/server/pull/639)), and the error names the flag
   (`ToolKind::admission_error` in `orchestrate-core/src/playbook.rs`).
 
 There is no special `end` step. A step with no `next` ends its branch.
@@ -123,8 +124,10 @@ Enabled with the default gates (every gate closed): `artifact`, `container`, `du
 `shell`, `snowflake`, `subscription`, `task_sequence`, `transfer`, `wasm`, and
 `workbook`.
 
-`mcp` and `agent` are flag-gated, not retired. Both default to off. Only the exact
-string `true` opens the gate.
+`mcp` and `agent` are flag-gated, not retired. Both default to off. From server
+v4.10.0, `1`, `true`, `yes` or `on` (trimmed, any case) opens the gate; any other
+value leaves it closed ([server#639](https://github.com/noetl/server/pull/639)). Before v4.10.0, only the exact string `true`
+opened it.
 
 | Kind | Server flag | Default | Worker |
 |---|---|---|---|

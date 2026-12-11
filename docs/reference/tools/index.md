@@ -42,9 +42,11 @@ playbook cannot reach them.
 
 ## Flag-gated kinds
 
-`mcp` and `agent` are not retired. Both default to **off**. The server enables a kind
-only when its variable is the exact string `true` (`ToolKindGates::from_lookup`). Any
-other value, including unset, leaves the kind refused. Changing a flag needs a restart.
+`mcp` and `agent` are not retired. Both default to **off**. From server v4.10.0, a
+kind is enabled when its variable is `1`, `true`, `yes` or `on` (trimmed, any case);
+the gate fails closed, so any other value, including unset, leaves the kind refused
+([server#639](https://github.com/noetl/server/pull/639)). Before v4.10.0, `ToolKindGates::from_lookup` enabled a kind only when its
+variable was the exact string `true`. Changing a flag needs a restart.
 
 | Kind | Server flag | Default | What else is required | Page |
 |---|---|---|---|---|

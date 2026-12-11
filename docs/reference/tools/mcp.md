@@ -9,8 +9,10 @@ description: Call Model Context Protocol servers from NoETL playbook executions
 `kind: mcp` lets a NoETL worker call a Model Context Protocol server from inside a playbook execution. This keeps MCP activity in the normal NoETL audit path: the user or scheduler starts a playbook, the server issues a command, the worker calls the MCP server, and the result is recorded in `noetl.event`, `noetl.command`, and the `noetl.execution` projection.
 
 :::warning[Flag-gated, off by default]
-`kind: mcp` is not retired. Server v4.0.0 accepts it only when `NOETL_TOOL_KIND_MCP` is
-the exact string `true`. The default is off (`ToolKindGates::OFF`). With the flag unset,
+`kind: mcp` is not retired. Servers v4.0.0 through v4.9.x accept it only when
+`NOETL_TOOL_KIND_MCP` is the exact string `true`. From server v4.10.0, `1`, `true`, `yes` or `on` (trimmed, any
+case) also enables it; the gate fails closed ([server#639](https://github.com/noetl/server/pull/639)). The default is off
+(`ToolKindGates::OFF`). With the flag unset,
 registration and `/api/dsl/validate` fail with the message below. Any noetl/worker runs
 the kind once the server admits it; there is no separate worker flag. Source:
 `ToolKindGates` and `ToolKind::availability_note` in
