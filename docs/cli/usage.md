@@ -746,6 +746,30 @@ Declaring a tool outside that list fails validation with
 registry itself may be able to dispatch it — so declare `executor.requires.tools`
 only for capabilities you actually want enforced.
 
+## Bundles, Plugins and Keys
+
+Available in noetl cli v9.21.0 (details in [Bundles, signing and capabilities](/docs/cli/bundles)):
+
+| Command | Purpose |
+|---|---|
+| `noetl compile <input> [-o FILE] [--entry E] [--name N] [--bundle-version V] [--strict] [--sign KEY]` | Pack a playbook or a directory into a `.noetl` bundle |
+| `noetl bundle inspect <file> [--json]` | Show the manifest, capabilities and signature |
+| `noetl bundle verify <file> [--strict]` | Check structure and hashes, then preflight every playbook |
+| `noetl bundle sign <file> --key KEY [-o OUT]` | Sign a bundle (in place unless `-o`) |
+| `noetl key new --publisher -o FILE` | Write a new ML-DSA-87 publisher key (mode 0600) |
+| `noetl key id <file>` | Print a key's publisher id (`np-...`) |
+| `noetl plugin install <src> [--force]`, `list [--json]`, `remove <name[@version]> [--force]` | Manage plugins (compiled bundles found by name) |
+
+The trust and capability flags below exist on `noetl run`, `noetl serve` and `noetl subscribe`:
+
+| Flag | Environment | Meaning |
+|---|---|---|
+| `--trusted-keys FILE` | `NOETL_TRUSTED_KEYS` | Publisher ids whose signed bundles may run; unsigned bundles are refused |
+| `--require-signed` | `NOETL_REQUIRE_SIGNED=1` | Refuse unsigned bundles and plugins (needs trusted keys) |
+| `--capabilities MODE` | `NOETL_BUNDLE_CAPABILITIES` | Capability checks: `off`, `warn` (default for `run`) or `enforce` (default for `serve` and `subscribe`) |
+| `--allow-tool KIND`, `--allow-host HOST` | | Also allow a tool kind or a host (repeatable) |
+| `--plugins-dir DIR` | | Looked up for `plugin://` references before `NOETL_PLUGIN_PATH` and `~/.noetl/plugins`. On `serve` and `subscribe`, the `*.noetl` files directly in it are also loaded and served |
+
 ## Getting Help
 
 ```bash

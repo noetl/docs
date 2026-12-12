@@ -53,6 +53,10 @@ allocated between requests so the background poll loop runs.
 scales to zero on request rate. The pull runtime here is the dedicated-runtime
 path; it trades scale-to-zero for an always-held subscription.)
 
+Since noetl cli v9.20.0, a `noetl serve --webhooks` route can also receive Pub/Sub push
+deliveries directly, with Google OIDC auth; see
+[Pub/Sub push webhooks](/docs/cli/pubsub-push-webhooks).
+
 ## Health port
 
 Cloud Run injects `$PORT` and probes a TCP connect on it. The worker's

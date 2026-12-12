@@ -200,6 +200,11 @@ The local runtime supports the following tool kinds (cli v6.4.5):
 Any other kind makes the whole playbook fail at load. See
 [Unsupported Tool Handling](#limitations).
 
+From cli v9.21.0 the local runtime also runs `kind: wasm` steps
+([Local `kind: wasm`](/docs/cli/wasm)) and `kind: subscription` steps (`poll`, `ack`, `nack` and
+`term`, plus Pub/Sub `publish` and `extend` since v9.21.0; see the
+[Subscription tool](/docs/reference/tools/subscription)).
+
 ### Shell Commands
 
 Execute operating system commands:
