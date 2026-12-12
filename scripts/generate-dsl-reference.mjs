@@ -153,7 +153,8 @@ description: Every tool.kind, whether it is enabled by default, its gate, and wh
 ${banner(src)}
 Each row is one \`tool.kind\` from \`dsl-manifest.json\`. **Enabled by default** is the admission
 set with every feature gate closed. A gated kind is rejected at registration unless its flag is
-the exact string \`true\`. A **retired** kind is rejected at registration with no override; the
+\`1\`, \`true\`, \`yes\` or \`on\` (trimmed, any case).
+Before server v4.10.0, only the exact string \`true\` opened it. A **retired** kind is rejected at registration with no override; the
 replacement is the server's hint. **Enabled is not executable**: which kinds a worker can actually
 run is reported by workers, not by the parser.
 

@@ -171,7 +171,8 @@ Docs and agents routinely conflate these. They are genuinely different:
 **2. What the server admits at validation**
 (`orchestrate-core/src/playbook.rs::ToolKind`, server v4.0.0) — the worker list,
 plus `workbook` and `wasm`, and `mcp` / `agent` only when their flags are the
-exact string `true` (both off by default). `Playbooks`, `Secrets`, `Iterator`,
+exact string `true` (both off by default). From server v4.10.0, `1`, `true`,
+`yes` or `on` (trimmed, any case) also opens these gates ([server#639](https://github.com/noetl/server/pull/639)). `Playbooks`, `Secrets`, `Iterator`,
 `Gcs`, `Gateway`, and `SnowflakeTransfer` are still enum variants, but server
 v4.0.0 **rejects** them at registration. The hints are `kind: playbook`, a
 `keychain:` entry, `loop:` on the step, no direct replacement, `kind: http`,

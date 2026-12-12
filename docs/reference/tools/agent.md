@@ -11,10 +11,11 @@ description: kind agent is flag-gated and off by default. It is not retired.
 and the default is off.
 
 :::warning[Flag-gated, off by default]
-The server accepts `kind: agent` only when `NOETL_TOOL_KIND_AGENT` is the exact string
-`true`. Unset, or any other value, leaves the kind refused
-(`ToolKindGates::OFF`, `ToolKindGates::from_lookup`). Registration and
-`/api/dsl/validate` then fail with
+From server v4.10.0, the server accepts `kind: agent` when `NOETL_TOOL_KIND_AGENT` is
+`1`, `true`, `yes` or `on` (trimmed, any case); it fails closed, so unset or any other
+value leaves the kind refused ([server#639](https://github.com/noetl/server/pull/639); `ToolKindGates::OFF`,
+`ToolKindGates::from_lookup`). Before v4.10.0, only the exact string `true` was
+accepted. With the gate closed, registration and `/api/dsl/validate` fail with
 `step '<name>' uses tool kind 'agent', which is recognised but disabled on this server; NOETL_TOOL_KIND_AGENT=true enables it`.
 Flipping the flag needs a server restart.
 
@@ -32,7 +33,7 @@ Source: `ToolKindGates`, `ToolKind::gate_env`, and `ToolKind::worker_gate_env` i
 
 | Flag | Process | Default | Effect |
 |---|---|---|---|
-| `NOETL_TOOL_KIND_AGENT` | server | off (strict `true`) | Admit `kind: agent` in an authored playbook |
+| `NOETL_TOOL_KIND_AGENT` | server | off (from v4.10.0: `1`, `true`, `yes` or `on`, trimmed, any case; before v4.10.0: strict `true`) | Admit `kind: agent` in an authored playbook |
 | `NOETL_WORKER_AGENT_TOOL` | worker | off (strict `true`) | Register the agent tool so a command can run |
 | `NOETL_WORKER_AGENT_PLAYBOOK_TOOLS` | worker | off (strict `true`) | Allow a playbook-bound `tools:` entry |
 
