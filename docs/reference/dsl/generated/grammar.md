@@ -7,12 +7,12 @@ description: Every NoETL playbook construct and field, generated from the parser
 # Grammar
 
 :::info[Generated]
-Generated from [noetl/server@111c8bcd8c13](https://github.com/noetl/server/tree/111c8bcd8c1313c925498feec44d4f910edc4bfa/orchestrate-core/schema) (orchestrate-core 0.3.4). **Do not edit**: change the Rust types and regenerate. Machine-readable copies live on [noetl.ai](https://noetl.ai).
+Generated from [noetl/server@b2fec1b90cc3](https://github.com/noetl/server/tree/b2fec1b90cc350a58f17a088c99114607cd161d1/orchestrate-core/schema) (orchestrate-core 0.3.6). **Do not edit**: change the Rust types and regenerate. Machine-readable copies live on [noetl.ai](https://noetl.ai).
 :::
 
 ## Playbook
 
-NoETL playbook grammar (noetl.io/v2), generated from the Rust authoring types in noetl-orchestrate-core 0.3.4. Permissive like the parser (unknown keys are not rejected); `tool.kind` is closed to the kinds this server accepts. Semantic rules (a `start` step, unique step names, existing `next` targets) are enforced by the shared validator (noetl-orchestrate-core `parse`, used by the server and the CLI), not by this schema.
+NoETL playbook grammar (noetl.io/v2), generated from the Rust authoring types in noetl-orchestrate-core 0.3.6. Permissive like the parser (unknown keys are not rejected); `tool.kind` is closed to the kinds this server accepts. Semantic rules (a `start` step, unique step names, existing `next` targets) are enforced by the shared validator (noetl-orchestrate-core `parse`, used by the server and the CLI), not by this schema.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
