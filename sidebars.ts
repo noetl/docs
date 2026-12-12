@@ -35,6 +35,7 @@ const sidebars: SidebarsConfig = {
         'architecture/cqrs_write_path_cutover',
         'architecture/orchestrate_core_event_abi',
         'architecture/mcp_catalog_architecture',
+        'architecture/unified_catalog',
         'architecture/agent_orchestration',
         'architecture/playbook_as_mcp_server',
         'architecture/self_troubleshoot_agent',
@@ -147,6 +148,7 @@ const sidebars: SidebarsConfig = {
             'reference/tools/mcp',
             'reference/tools/agent',
             'reference/tools/subscription',
+            'reference/tools/subprocess_environment',
             {
               type: 'category',
               label: 'Retired kinds',

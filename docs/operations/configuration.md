@@ -74,6 +74,75 @@ unchanged.
 | `WORKER_HEARTBEAT_INTERVAL` | `15` | Heartbeat seconds |
 | `WORKER_METRICS_BIND` | `0.0.0.0:$PORT`, else `:9090` | `/healthz` and `/metrics` |
 | `NATS_URL` | unset | Only for opt-in readers (the subscription spool's `nats_object` backend, state-builder rehydrate). Nothing defaults to a local NATS |
+| `NOETL_INTERNAL_API_TOKEN` | unset | Bearer for the server's internal API, used by the control-plane client and, when enabled, the materializer and projector loops. From v7.0.7 it is read once at startup and removed from the process environment; see [Worker secret handling](#worker-secret-handling) |
+| `NOETL_INTERNAL_API_TOKEN_FILE` | unset | File holding the token. When set, readable and non-empty it wins over `NOETL_INTERNAL_API_TOKEN`. Unset or empty does nothing; a missing, unreadable or empty file logs a warning and the env value is used |
+| `NOETL_SUBPROCESS_ENV_MODE` | `inherit-minus-deny` | What `shell`, `python` and claude-code `agent` children inherit (noetl-tools 6.3.0, worker v7.0.7). `allowlist` keeps only a baseline; see [Subprocess environment](/docs/reference/tools/subprocess_environment) |
+| `NOETL_SUBPROCESS_ENV_PASSTHROUGH` | unset | Extra names admitted in `allowlist` mode |
+
+### Worker secret handling
+
+noetl/worker v7.0.6 and v7.0.7 (2026-12-11) tighten how the worker keeps secrets out of
+stored errors, step subprocesses and debug output.
+
+**Error text is scrubbed (v7.0.6,** [noetl/worker#423](https://github.com/noetl/worker/pull/423)**).**
+`scrub_secrets_in_text` (`src/scrub.rs`) redacts credentials embedded in free text and
+leaves the surrounding words in place. It runs on:
+
+- a tool's provider-error summary (for example an MCP transport error) and every string in
+  the result payload stored with it on `call.error`;
+- a tool's error chain on `call.error` and `command.failed`, and the same error returned to
+  the worker log;
+- the error on `call.error` and `command.failed` when a command fails before dispatch
+  (for example a malformed tool config);
+- `fail` action messages emitted on `command.failed`;
+- container-poll failure reasons;
+- every agent tool-call result preview in `agent.tool_call` events, not only errors.
+
+In order, it redacts:
+
+1. every `scheme://` URL, cut to its origin: a path, query or fragment becomes `/***`, a
+   URL with `@` or `%40` after `://` becomes `scheme://***`, and a URL that cannot be
+   parsed becomes `<unparseable url>` (a scheme-less `user:pass@host` is not caught);
+2. known secret values of at least 8 bytes: every `ctx.secrets` value, plus every
+   keychain string except fields on a fixed connection-metadata list (`host`, `user`,
+   `database`, `client_id`, `url` and similar), applied only where the executor has the
+   step's secrets;
+3. embedded patterns: `Bearer` / `Basic` credentials, `key=value` or `key: value`
+   assignments whose key contains `password`, `passwd`, `pwd`, `pass`, `secret`,
+   `token`, `api_key`, `access_key`, `private_key`, `credential` or `passphrase`
+   (quoted, JSON and `Debug` forms included), `authorization`, `proxy-authorization`,
+   `cookie`, `set-cookie` and `x-auth-token` header values, compact JWTs, common vendor
+   token prefixes, and PEM or PGP private-key blocks.
+
+Known values and embedded patterns are replaced with `[REDACTED]`, the same marker the
+worker's payload scrubber uses; URLs use `***` as above.
+
+**One read of the internal token (v7.0.7,** [noetl/worker#425](https://github.com/noetl/worker/pull/425)**).**
+`NOETL_INTERNAL_API_TOKEN` used to be read in four places that disagreed about trimming
+and emptiness. It is now read once in `main`, before the multi-threaded runtime starts
+(`src/secrets/internal_token.rs`), and the resolved value is passed to the control-plane
+client, the materializer and the projector. Nothing after startup reads it from the
+environment.
+
+- Unset, empty or whitespace-only means no token. Enabling the materializer or the
+  projector without one is a startup error.
+- A value that cannot be an HTTP header (an embedded newline, another control character,
+  non-UTF-8 bytes) fails startup with an error instead of a panic, and the worker never
+  continues unauthenticated.
+- The worker removes the variable with `remove_var`. On Unix it first overwrites the
+  value's bytes in the process environment with zeros, because `remove_var` alone only drops libc's pointer, and on Linux
+  `/proc/<pid>/environ` would still show the original bytes. File hydration from
+  `NOETL_INTERNAL_API_TOKEN_FILE` zeroes the original value before it replaces it, for
+  the same reason. The variable's name can stay in that block.
+- `Debug` output of the token prints `"[REDACTED]"`, and the materializer and projector
+  configs redact it too (the materializer also redacts its NATS password).
+
+v7.0.7 also pins `noetl-tools = "=6.4.0"` (from `=6.1.3`), which brings the
+[subprocess environment filter](/docs/reference/tools/subprocess_environment) of 6.3.0,
+on by default, and the Pub/Sub `publish` and `extend` operations of 6.4.0.
+
+None of this is an OS isolation boundary. A same-user child can still read a secret file
+such as the one `NOETL_INTERNAL_API_TOKEN_FILE` names.
 
 ## Gateway
 

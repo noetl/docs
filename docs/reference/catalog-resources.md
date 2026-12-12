@@ -8,6 +8,10 @@ description: Resource kinds stored in the NoETL catalog
 
 NoETL stores registered resources in `noetl.catalog`. The catalog row has a `kind` column that references `noetl.resource.name`, so playbooks, agent playbooks, MCP descriptors, credentials, and memory artifacts can share one versioned registry.
 
+:::note
+This page is the server's Postgres `noetl.catalog`. The separate EHDB-backed internal catalog service, [noetl/catalog](https://github.com/noetl/catalog), and its unified catalog design are described in [Unified Catalog](/docs/architecture/unified_catalog).
+:::
+
 ## Resource Kinds
 
 | Kind | Executable | Purpose |

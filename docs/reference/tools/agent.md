@@ -49,8 +49,13 @@ Source: `ToolKindGates`, `ToolKind::gate_env`, and `ToolKind::worker_gate_env` i
 `framework: claude` and `framework: claude-code` are the frameworks named on the kind.
 The shared worker pool refuses `framework: claude-code`.
 
+From noetl-tools 6.3.0 the claude-code process inherits a filtered worker environment, and
+the step has no `env:` block, so a hard-denied name can never reach it. See
+[Subprocess environment](/docs/reference/tools/subprocess_environment).
+
 ## See also
 
+- [Subprocess environment](/docs/reference/tools/subprocess_environment) (`NOETL_SUBPROCESS_ENV_MODE`, `NOETL_SUBPROCESS_ENV_PASSTHROUGH`)
 - [MCP tool](/docs/reference/tools/mcp) (`NOETL_TOOL_KIND_MCP`, also off by default)
 - [Agent orchestration](/docs/ai-meta/agent-orchestration)
 - [Tools overview](/docs/reference/tools/)
