@@ -31,8 +31,9 @@ These kinds are in `enabled_tool_kinds` with the default gates (every gate close
 | `container` | yes (Kubernetes Job plus callback) | [Container](/docs/reference/tools/container) |
 | `nats` | yes | [NATS](/docs/reference/tools/nats) |
 | `artifact` | yes, `action: get` only | [Artifact](/docs/reference/tools/artifact_tool) |
-| `rhai`, `shell`, `noop`, `script`, `playbook`, `task_sequence`, `subscription` | yes | see below |
-| `wasm` | yes, on a worker built with the `wasm-plugin` feature (the default) | |
+| `subscription` | yes | [Subscription](/docs/reference/tools/subscription) (Pub/Sub `publish` and `extend` need noetl-tools 6.4.0) |
+| `rhai`, `shell`, `noop`, `script`, `playbook`, `task_sequence` | yes | see below |
+| `wasm` | yes, on a worker built with the `wasm-plugin` feature (the default) | The noetl CLI also runs it locally: [Local `kind: wasm`](/docs/cli/wasm) |
 | `workbook` | resolved by the server before dispatch | [Workbook](/docs/reference/playbook/workbook) |
 
 The worker registry is `create_default_registry()` in `noetl-tools/src/tools/mod.rs`, plus

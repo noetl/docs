@@ -146,6 +146,7 @@ const sidebars: SidebarsConfig = {
             'reference/tools/transfer',
             'reference/tools/mcp',
             'reference/tools/agent',
+            'reference/tools/subscription',
             {
               type: 'category',
               label: 'Retired kinds',

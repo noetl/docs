@@ -86,8 +86,10 @@ The `noetl run` command accepts multiple reference formats:
 | Catalog URI | `catalog://my-playbook@1.0` | server-resolved; pass `-r distributed` |
 | Catalog path | `workflows/etl-pipeline` | **requires** `-r distributed` |
 | Database ID | `pbk_01J...` | server-resolved; pass `-r distributed` |
+| Compiled bundle | `app.noetl`, `app.noetl#member` | local runtime only; see [Bundles](/docs/cli/bundles) |
+| Plugin | `plugin://orders@^1`, `plugin://orders@^1#member` | local runtime only |
 
-All four default to `local` unless `--runtime` or the context says otherwise.
+The first four default to `local` unless `--runtime` or the context says otherwise.
 
 ### 3. Context Management
 
@@ -348,6 +350,24 @@ exec tests/quantum/cudaq_ai_pipeline -r distributed
 exit
 ```
 
+### 10. Bundles, Plugins, Serving and Subscriptions
+
+Compile playbooks into a `.noetl` bundle, sign it, and run it locally, from `noetl serve` or
+from `noetl subscribe` (cli v9.21.0):
+
+```bash
+noetl compile playbooks/ --entry main.yaml -o app.noetl --sign release.key
+noetl bundle inspect app.noetl
+noetl serve --bundle app.noetl --webhooks --trusted-keys trusted.txt
+```
+
+- [Bundles, signing and capabilities](/docs/cli/bundles): ML-DSA-87 publisher keys,
+  `--trusted-keys` / `--require-signed`, capability enforcement and plugins.
+- [Local `kind: wasm`](/docs/cli/wasm): run a WebAssembly module as a step.
+- [Pub/Sub push webhooks](/docs/cli/pubsub-push-webhooks): `format: pubsub_push` routes with
+  `auth.kind: google_oidc`.
+- [Subscription tool](/docs/reference/tools/subscription): Pub/Sub `publish` and `extend`.
+
 ## Installation
 
 Multiple installation options available:
@@ -570,6 +590,8 @@ Additionally, the managed port-forward daemon writes PID files to
 | **K8s** | `k8s deploy/redeploy/remove/reset` | Kubernetes operations |
 | **Database** | `db init/validate` | Database management |
 | **IaP** | `iap init/plan/apply/state/sync/workspace` | Infrastructure as Playbook |
+| **Bundles** | `compile`, `bundle inspect/verify/sign`, `key new/id`, `plugin install/list/remove` | Build, sign and install compiled bundles ([details](/docs/cli/bundles)) |
+| **Serving** | `serve`, `subscribe` | Serve playbooks and webhooks, or run a resident subscription |
 
 **Global flags**:
 
@@ -703,6 +725,9 @@ noetl run automation/examples/unsupported_tools.yaml --verbose
 
 - **[Architecture & Usage](./architecture.md)** - When to use the CLI vs REST/API automation
 - **[Local Execution](./local_execution.md)** - Complete guide with detailed examples and file references
+- **[Bundles, Signing and Capabilities](./bundles.md)** - `.noetl` bundles, publisher keys, trust policy, plugins
+- **[Local `kind: wasm`](./wasm.md)** - WebAssembly module steps on the local runtime
+- **[Pub/Sub Push Webhooks](./pubsub-push-webhooks.md)** - `noetl serve --webhooks` routes for Pub/Sub push
 - **Command Reference** (coming soon) - Full CLI command documentation
 - **Advanced Examples** (coming soon) - Complex automation patterns
 
@@ -714,7 +739,8 @@ Execute playbooks with automatic or explicit runtime selection:
 noetl run <REF> [OPTIONS]
 
 # Arguments
-<REF>                Playbook reference (file path, catalog://, db ID, or catalog path)
+<REF>                Playbook reference (file path, catalog://, db ID, catalog path,
+                     compiled bundle app.noetl[#member], or plugin://name@range)
 
 # Options
 -r, --runtime        Runtime mode: local, distributed, or auto (default: auto)
