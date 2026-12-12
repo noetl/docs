@@ -31,7 +31,7 @@ description: Fields, inputs and result for kind python, as the worker runs it to
 | `code` | string | | Inline code. |
 | `script` | map | | Load the code from elsewhere (see below). Either `code` or `script` is needed. |
 | `input` (or `args`) | map | `{}` | Values passed in. Each key becomes a global variable. |
-| `env` | map | `{}` | Environment variables for the process. |
+| `env` | map | `{}` | Environment variables for the process, applied last. From noetl-tools 6.3.0 the inherited worker environment is filtered; see [Subprocess environment](/docs/reference/tools/subprocess_environment). |
 | `timeout_seconds` | integer | none | Kill the process after this many seconds. |
 | `cwd` | string | none | Working directory. |
 | `python` | string | `python3` (or `PYTHON_PATH`) | Interpreter. |

@@ -14,6 +14,12 @@ A step does its work through `tool:`. The tool's `kind` picks the executor.
   ([v4.0.0 release](https://github.com/noetl/server/releases/tag/v4.0.0)).
 - **Executors** below are from **noetl-tools 4.7.1**, which **noetl/worker v6.19.2** pins.
   noetl-tools 4.7.3 has the same tool config fields.
+- **Later executor changes** documented on their pages: from noetl-tools 6.3.0 the
+  `shell`, `python` and `agent` (claude-code) children inherit a filtered worker
+  environment ([Subprocess environment](/docs/reference/tools/subprocess_environment));
+  from noetl-tools 6.4.1 `http` redacts credential-bearing response headers
+  ([HTTP: Response headers](/docs/reference/tools/http#response-headers)). noetl/worker
+  v7.0.7 pins noetl-tools 6.4.0, so it has the first change but not the second.
 
 ## Admitted by default
 

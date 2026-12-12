@@ -27,8 +27,8 @@ and [examples/pubsub/publish_extend_ack.yaml](https://github.com/noetl/cli/blob/
 `timer` sources; for a long-lived subscription use `kind: Subscription` with `noetl subscribe`.
 
 :::note[Which runtime]
-The local runtime (`noetl run -r local`) has publish and extend from noetl cli v9.21.0. A worker
-gets them when it ships noetl-tools 6.4.0 or newer. The worker the
+The local runtime (`noetl run -r local`) has publish and extend from noetl cli v9.21.0. noetl/worker
+v7.0.7 and later have them (v7.0.7 pins noetl-tools 6.4.0). The worker the
 [tools overview](/docs/reference/tools/) documents (noetl-tools 4.7.1) does not have them.
 :::
 
