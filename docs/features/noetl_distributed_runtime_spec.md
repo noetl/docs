@@ -6,7 +6,18 @@ sidebar_position: 30
 
 # NoETL Distributed Runtime + Event-Sourced Shared Memory Spec
 
-Status: staged implementation in progress.
+:::caution[Status content describes the Python platform]
+The status and implementation notes throughout this page, including any "Implementation
+status" notes inside the design sections, record the Python implementation. The Python
+platform is the one that noetl/noetl removed in `25bef859` (2026-08-30). For the state on
+the Rust server and worker, see
+[Event-Sourced Runtime Implementation Status](./event_sourced_runtime_status.md).
+Live trackers: [noetl/server#646](https://github.com/noetl/server/issues/646) (implementation) and
+[noetl/docs#239](https://github.com/noetl/docs/issues/239) (docs).
+:::
+
+Status: staged implementation in progress (Python-era; see the note above).
+
 Owner: NoETL core (`repos/noetl`).
 Implementation tracker:
 

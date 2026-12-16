@@ -232,6 +232,7 @@ const sidebars: SidebarsConfig = {
       },
       items: [
         'features/noetl_distributed_runtime_spec',
+        'features/event_sourced_runtime_status',
         'features/noetl_dsl_refactoring_spec',
         'features/noetl_dsl_assignment_and_reference_spec',
         'features/reference-only-event-results-prd',
