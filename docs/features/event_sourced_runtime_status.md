@@ -188,10 +188,13 @@ reached through concrete PostgreSQL queries, the EHDB tiers and one object-store
 - With `NOETL_EVENT_INGEST_PUBLISH_ONLY` on (default off) and an EHDB event transport
   configured, the server publishes events to the EHDB event bus instead of inserting them, and
   the materializer becomes the only writer of
-  `noetl.event` (`src/handlers/event_write.rs`). Without a configured transport the server falls
+  `noetl.event` for those executions (`src/handlers/event_write.rs`). System-pool playbooks
+  (catalog paths under `system/`) are excluded and are still inserted directly. Without a
+  configured transport the server falls
   back to the synchronous insert (`src/main.rs`). This is a transport switch, not an adapter
   port.
-- Event-log archival to object storage is configured separately and is off by default
+- Archival of the EHDB event-log tier to a GCS bucket (`NOETL_EHDB_ARCHIVE_ENABLED`,
+  `NOETL_EHDB_ARCHIVE_BUCKET`) is configured separately and is off by default
   (`src/services/event_archive.rs`).
 
 ### Payload store (§9)
@@ -207,8 +210,8 @@ reached through concrete PostgreSQL queries, the EHDB tiers and one object-store
   (`src/handlers/result_store.rs`).
 - The Feather/JSON result tier lives in a server-mediated object store
   (`PUT/GET /api/internal/objects/{*key}`). `NOETL_OBJECT_STORE_BACKEND` selects `postgres`
-  (default, bytes in `noetl.object_store`) or `gcs`. There is no S3 or Azure backend in the
-  server (`src/services/object_backend.rs`).
+  (default, bytes in `noetl.object_store`) or `gcs`. This result-tier backend has no S3 or Azure
+  option (`src/services/object_backend.rs`).
 - The worker's result materializer writes the tier from the event feed. It starts when
   `NOETL_RESULT_MATERIALIZER_ENABLED`, `NOETL_RESULT_MINT_AUTHORITATIVE` or
   `NOETL_RESULT_TIER_DR` is set (all default off; `NOETL_RESULT_TIER_DR` alone runs it in
@@ -220,7 +223,9 @@ reached through concrete PostgreSQL queries, the EHDB tiers and one object-store
 - A result-tier garbage collector exists behind `NOETL_RESULT_TIER_GC` (default off) and defaults
   to dry run (`src/handlers/result_tier.rs`).
 - The worker can route platform objects through the EHDB object engine with `NOETL_EHDB_OBJECT`
-  (`off` by default, `shadow` or `primary`) (noetl/worker `src/ehdb/object.rs`).
+  (`off` by default, `shadow` or `primary`). `primary` does not serve objects from the EHDB
+  tier: both `shadow` and `primary` arm the live mirror (noetl/worker `src/ehdb/object.rs`,
+  `src/ehdb/primary_serve.rs`).
 
 ## Still open
 
