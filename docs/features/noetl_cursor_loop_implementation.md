@@ -1,11 +1,121 @@
 # Cursor-driven loops — implementation status
 
 :::caution[Python-era implementation record]
-The files and commits cited here (`noetl/worker/cursor_worker.py`, `events.py`, `rendering.py`)
-belong to the Python platform, which noetl/noetl removed in `25bef859` (2026-08-30). This page has
-not been re-checked against the Rust server and worker. Treat it as a historical record of the
-design.
+The sections from [Python implementation record](#python-implementation-record) to the end of
+the page record the Python implementation. The files and commits cited there
+(`noetl/worker/cursor_worker.py`, `events.py`, `rendering.py`) belong to the Python platform,
+which noetl/noetl removed in `25bef859` (2026-08-30). [Cursor loops on the Rust
+platform](#cursor-loops-on-the-rust-platform) describes the current Rust server and worker.
 :::
+
+## Cursor loops on the Rust platform
+
+Checked on 2026-12-18 against noetl/server v4.10.4 (`58e5e8a`) and noetl/worker v7.0.12
+(`a481d83`), with the postgres tool result shape checked in noetl/tools v6.4.2 (`ddb6bc9`, pinned by
+worker v7.0.12) and v6.5.0 (`5041583`), where `src/tools/postgres.rs` is unchanged. File
+paths below are in noetl/server unless noetl/worker is named. For how cursor frames fit the
+wider event-sourced runtime, see
+[Event-Sourced Runtime Implementation Status](./event_sourced_runtime_status.md#cursor-loops-and-frames-on-the-rust-platform).
+
+The DSL is still `loop.cursor` with `loop.spec.mode: cursor`, but the runtime is different.
+There is no long-lived `cursor_worker` command and no cursor driver registry. The server's
+orchestrator drives the loop itself: it issues one claim command at a time, fans the step body
+out over the rows that claim returned, and repeats until a claim returns no rows
+(`orchestrate-core/src/orchestrator.rs`). The claim runs as an ordinary tool command on a
+worker, so no worker is reserved for the whole claim, body and re-claim cycle; each claim or
+body command occupies a worker only while it runs.
+
+### DSL fields
+
+| Field | Behaviour on the Rust platform |
+|---|---|
+| `loop.spec.mode: cursor` | Requires a `loop.cursor` block; otherwise parsing fails (`orchestrate-core/src/parse.rs`). |
+| `loop.cursor.kind` | Tool kind that runs the claim. Defaults to `postgres` (`orchestrate-core/src/playbook.rs`). The claim result must carry a `rows` array; see step 2 below. |
+| `loop.cursor.auth` | Credential alias passed to the claim tool. |
+| `loop.cursor.claim` | Claim SQL. The orchestrator renders it and puts it in the claim command's `command` field (`orchestrate-core/src/commands.rs`). |
+| `loop.iterator` | Name under which each claimed row is bound for the body. |
+| `loop.spec.max_in_flight` | Parsed but ignored. The parser warns that it does not bound fan-out and points cursor loops to `loop.spec.frame.row_concurrency` (`orchestrate-core/src/parse.rs`). |
+| `loop.spec.frame.max_rows` | Read. Injected into the claim render context as `__frame_max_rows`; the claim SQL applies the cap only if it uses that value, for example `LIMIT {{ __frame_max_rows }}`. Defaults to 1 and is floored at 1. |
+| `loop.spec.frame.row_concurrency` | Read. Bounds how many body commands of one frame are in flight at once. Defaults to 1 and is floored at 1. |
+| `loop.spec.frame.max_seconds`, `max_bytes`, `lease_seconds`, `heartbeat_seconds`, `process` | Advisory only; the parser warns that they are not enforced and that reclaiming stale rows is up to the claim SQL. |
+
+`max_rows` and `row_concurrency` may be templates. They are resolved once, when the cursor loop
+is entered, and reused for every later frame (noetl/server#617).
+
+### How a cursor loop runs
+
+1. **Entry.** When another step routes to the cursor step (see the note on `start` below), the
+   orchestrator emits a `step.enter` carrying `__cursor_loop: true`, which marks the step as a
+   cursor loop so that claim and body completions do not complete it, and dispatches the claim
+   for frame 0.
+2. **Claim.** The claim command carries `metadata.cursor = {phase: "claim", step, frame}`. Its
+   `RETURNING` rows arrive on the claim's `call.done`, where the orchestrator reads them from
+   the result's `rows` array and keeps them as the frame's rows. A claim result without a
+   `rows` array is read as zero rows, so the loop drains. When the claim result was stored by
+   reference instead of inline, the server tries to resolve the reference from the result
+   store before driving the loop. If the reference cannot be parsed or found, the store read
+   fails, or the stored result has no `rows` array, the server logs a warning and the frame
+   is treated as empty, so the loop drains (`orchestrate-core/src/state.rs`,
+   `src/handlers/events.rs`).
+3. **Body.** For each claimed row, the orchestrator dispatches the step's tool(s) as a body
+   command, with at most `row_concurrency` body commands of the frame in flight. The body
+   command carries `metadata.cursor = {phase: "body", step, frame, row}`. The row is available
+   as `iter.<iterator>` and at the top level under the iterator name; `iter._index` is the row's
+   zero-based position in the frame and `iter._total` is the number of rows in that frame. The
+   worker copies the frame index into its render context as `__cursor_frame` and, for body
+   commands, the zero-based row index as `__cursor_row`, and uses them to build the logical URI
+   of an oversized result (noetl/worker `src/dispatch.rs`, `src/executor/command.rs`).
+4. **Next frame.** When every body command of the frame has completed, the orchestrator claims
+   the next frame.
+5. **Drain.** A claim that returns no rows ends the loop. The orchestrator marks the step
+   completed and emits a `step.exit` whose context carries `__cursor_drained: true`. The step's
+   `next` arcs are then evaluated with `event.name` set to `loop.done`, as for any completed
+   loop step, so a `when: '{{ event.name == "loop.done" }}'` arc fires.
+6. **Failure.** A `command.failed`, `action_failed` or `step_failed` event for the step marks it
+   failed (`orchestrate-core/src/state.rs`). All claim and body commands of a cursor step share
+   that one step state. On a `command.failed` trigger, the orchestrator issues no commands in
+   that pass and ends the execution with `playbook.failed` if no step is still running
+   (`orchestrate-core/src/orchestrator.rs`). A failed step does not count as running, and
+   sibling body commands of the same cursor step are not tracked as separate running steps, so
+   `playbook.failed` can be emitted while other rows of the frame are still executing on
+   workers. A `command.issued`, `command.claimed` or `command.started` event for any claim or
+   body command of the step sets the step back to a running state. That includes a sibling row
+   whose `command.claimed` or `command.started` is recorded after the failure, so the failure
+   can be held back even when no other step is running. Later completion events, from sibling
+   rows or from other steps, can then drive the failed cursor step again, because the cursor
+   drive skips only completed steps, and those drives can dispatch the frame's remaining rows. A
+   failed row never counts as completed, so the frame never finishes and the next claim is not
+   issued; the execution can stall instead of ending with `playbook.failed`. There are no leases
+   or heartbeats, so a row left claimed by a failed attempt is reclaimed only if the claim SQL
+   does it.
+7. **Re-entry.** If the workflow loops back into the cursor step, the new `step.enter` clears
+   the earlier frame tracking, so the new run starts again at frame 0.
+
+Frames are tracked in the orchestrator's folded step state (`cursor_frames`), which is rebuilt
+from the event log. There is one claim in flight per cursor step at a time, and frames are
+processed one after another.
+
+A cursor loop cannot be the initial `start` step. The server's initial dispatch treats a
+`loop:` on `start` as a collection loop and requires `loop.in` to resolve to a JSON array
+(`src/handlers/execute.rs`). A cursor loop has no `loop.in`, so the empty expression is typed
+as `null` and the execute request fails with the validation error "start step loop.in must
+resolve to a JSON array, got: null". By then a `playbook_started` event has already been
+written for the new execution, and no command and no terminal event follow it. Put the cursor
+loop on a step that another step routes to.
+
+### Differences from the Python implementation
+
+| Python implementation (historical sections below) | Rust platform |
+|---|---|
+| Dispatches `max_in_flight` persistent `cursor_worker` commands, each looping `claim → task chain → repeat` | The orchestrator issues each claim and each body command separately; `max_in_flight` is ignored |
+| `noetl.core.cursor_drivers` registry with `PostgresCursorDriver` | No driver registry; the claim is the playbook's SQL, run as the tool named by `loop.cursor.kind` |
+| Loop completion counted through NATS KV loop state and `call.done → loop.done` aggregation | Frame progress folded from events into orchestrator state; the drain is a `step.exit` marked `__cursor_drained` |
+| One claimed row per claim (`LIMIT 1` in the PFT migration) | A claim returns a frame of rows (capped by `__frame_max_rows` only when the claim SQL uses it), processed with `row_concurrency` body commands in flight |
+
+## Python implementation record
+
+Every section from here to the end of the page describes the Python platform, which was
+removed in noetl/noetl `25bef859` (2026-08-30).
 
 *Companion to [noetl_cursor_loop_design.md](noetl_cursor_loop_design.md).
 Captures the delivered infrastructure, the gotchas hit during PFT
