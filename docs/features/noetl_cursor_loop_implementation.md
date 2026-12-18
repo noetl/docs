@@ -62,33 +62,32 @@ is entered, and reused for every later frame (noetl/server#617).
    command carries `metadata.cursor = {phase: "body", step, frame, row}`. The row is available
    as `iter.<iterator>` and at the top level under the iterator name; `iter._index` is the row's
    zero-based position in the frame and `iter._total` is the number of rows in that frame. The
-   worker copies the frame coordinate into its render context as `__cursor_frame` and, for body
-   commands, the row as `__cursor_row`, and uses them to build the logical URI of an oversized
-   result (noetl/worker `src/dispatch.rs`, `src/executor/command.rs`).
+   worker copies the frame index into its render context as `__cursor_frame` and, for body
+   commands, the zero-based row index as `__cursor_row`, and uses them to build the logical URI
+   of an oversized result (noetl/worker `src/dispatch.rs`, `src/executor/command.rs`).
 4. **Next frame.** When every body command of the frame has completed, the orchestrator claims
    the next frame.
 5. **Drain.** A claim that returns no rows ends the loop. The orchestrator marks the step
    completed and emits a `step.exit` whose context carries `__cursor_drained: true`. The step's
    `next` arcs are then evaluated with `event.name` set to `loop.done`, as for any completed
    loop step, so a `when: '{{ event.name == "loop.done" }}'` arc fires.
-6. **Failure.** A `command.failed`, `action_failed` or `step_failed` event for the step marks
-   it failed (`orchestrate-core/src/state.rs`). All claim and body commands of a cursor step
-   share that one step state. On a `command.failed` trigger, the orchestrator issues no
-   commands in that pass and ends the execution with `playbook.failed` if no step is still
-   running (`orchestrate-core/src/orchestrator.rs`). A failed step does not count as running,
-   and sibling body commands of the same cursor step are not tracked as separate running
-   steps, so `playbook.failed` can be emitted while other rows of the frame are still
-   executing on workers. A `command.issued`, `command.claimed` or `command.started` event for
-   any claim or body command of the step sets the step back to a running state. That includes
-   a sibling row whose `command.claimed` or `command.started` is recorded after the failure, so
-   the failure can be
-   held back even when no other step is running. Later completion events, from sibling rows or
-   from other steps, can then drive the failed cursor step again, because the cursor drive
-   skips only completed steps, and those drives can dispatch the frame's remaining rows. A
+6. **Failure.** A `command.failed`, `action_failed` or `step_failed` event for the step marks it
+   failed (`orchestrate-core/src/state.rs`). All claim and body commands of a cursor step share
+   that one step state. On a `command.failed` trigger, the orchestrator issues no commands in
+   that pass and ends the execution with `playbook.failed` if no step is still running
+   (`orchestrate-core/src/orchestrator.rs`). A failed step does not count as running, and
+   sibling body commands of the same cursor step are not tracked as separate running steps, so
+   `playbook.failed` can be emitted while other rows of the frame are still executing on
+   workers. A `command.issued`, `command.claimed` or `command.started` event for any claim or
+   body command of the step sets the step back to a running state. That includes a sibling row
+   whose `command.claimed` or `command.started` is recorded after the failure, so the failure
+   can be held back even when no other step is running. Later completion events, from sibling
+   rows or from other steps, can then drive the failed cursor step again, because the cursor
+   drive skips only completed steps, and those drives can dispatch the frame's remaining rows. A
    failed row never counts as completed, so the frame never finishes and the next claim is not
-   issued; the execution can stall instead of ending with `playbook.failed`. There are no
-   leases or heartbeats, so a row left claimed by a failed attempt is reclaimed only if the
-   claim SQL does it.
+   issued; the execution can stall instead of ending with `playbook.failed`. There are no leases
+   or heartbeats, so a row left claimed by a failed attempt is reclaimed only if the claim SQL
+   does it.
 7. **Re-entry.** If the workflow loops back into the cursor step, the new `step.enter` clears
    the earlier frame tracking, so the new run starts again at frame 0.
 
