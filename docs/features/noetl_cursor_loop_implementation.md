@@ -11,10 +11,10 @@ describes the current Rust server and worker.
 ## Cursor loops on the Rust platform
 
 Checked on 2026-12-18 against noetl/server v4.10.4 (`58e5e8a`) and noetl/worker v7.0.12
-(`a481d83`),
-with the postgres tool result shape checked in noetl/tools v6.4.2 (pinned by worker v7.0.12)
-and v6.5.0 (`5041583`), where `src/tools/postgres.rs` is unchanged. File paths below are in noetl/server unless noetl/worker is named. For how cursor
-frames fit the wider event-sourced runtime, see
+(`a481d83`), with the postgres tool result shape checked in noetl/tools v6.4.2 (pinned by
+worker v7.0.12) and v6.5.0 (`5041583`), where `src/tools/postgres.rs` is unchanged. File
+paths below are in noetl/server unless noetl/worker is named. For how cursor frames fit the
+wider event-sourced runtime, see
 [Event-Sourced Runtime Implementation Status](./event_sourced_runtime_status.md#cursor-loops-and-frames-on-the-rust-platform).
 
 The DSL is still `loop.cursor` with `loop.spec.mode: cursor`, but the runtime is different.
