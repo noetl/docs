@@ -60,12 +60,11 @@ is entered, and reused for every later frame (noetl/server#617).
 3. **Body.** For each claimed row, the orchestrator dispatches the step's tool(s) as a body
    command, with at most `row_concurrency` body commands of the frame in flight. The body
    command carries `metadata.cursor = {phase: "body", step, frame, row}`. The row is available
-   as `iter.<iterator>` and at the top level under the iterator name; `iter._index` is the
-   row's zero-based position in the frame and `iter._total` is the number of rows in that
-   frame. The worker copies
-   the frame coordinate into its render context as `__cursor_frame` and, for body commands,
-   the row as `__cursor_row`, and uses them to build the logical URI of an oversized result
-   (noetl/worker `src/dispatch.rs`, `src/executor/command.rs`).
+   as `iter.<iterator>` and at the top level under the iterator name; `iter._index` is the row's
+   zero-based position in the frame and `iter._total` is the number of rows in that frame. The
+   worker copies the frame coordinate into its render context as `__cursor_frame` and, for body
+   commands, the row as `__cursor_row`, and uses them to build the logical URI of an oversized
+   result (noetl/worker `src/dispatch.rs`, `src/executor/command.rs`).
 4. **Next frame.** When every body command of the frame has completed, the orchestrator claims
    the next frame.
 5. **Drain.** A claim that returns no rows ends the loop. The orchestrator marks the step
@@ -81,7 +80,8 @@ is entered, and reused for every later frame (noetl/server#617).
    steps, so `playbook.failed` can be emitted while other rows of the frame are still
    executing on workers. A `command.issued`, `command.claimed` or `command.started` event for
    any claim or body command of the step sets the step back to a running state. That includes
-   a sibling row that was already in flight when the failure arrived, so the failure can be
+   a sibling row whose `command.claimed` or `command.started` is recorded after the failure, so
+   the failure can be
    held back even when no other step is running. Later completion events, from sibling rows or
    from other steps, can then drive the failed cursor step again, because the cursor drive
    skips only completed steps, and those drives can dispatch the frame's remaining rows. A
@@ -98,9 +98,9 @@ processed one after another.
 
 A cursor loop cannot be the initial `start` step. The server's initial dispatch treats a
 `loop:` on `start` as a collection loop and requires `loop.in` to resolve to a JSON array
-(`src/handlers/execute.rs`). A cursor loop has no `loop.in`, so the empty expression renders
-to a string and the execute request fails with the validation error "start step loop.in must
-resolve to a JSON array, got: string". By then a `playbook_started` event has already been
+(`src/handlers/execute.rs`). A cursor loop has no `loop.in`, so the empty expression is typed
+as `null` and the execute request fails with the validation error "start step loop.in must
+resolve to a JSON array, got: null". By then a `playbook_started` event has already been
 written for the new execution, and no command and no terminal event follow it. Put the cursor
 loop on a step that another step routes to.
 
