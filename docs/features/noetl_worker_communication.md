@@ -6,6 +6,99 @@ description: Analysis and decision on worker-to-server and worker-to-worker comm
 
 # NoETL Worker Communication Architecture
 
+:::caution[Python-era design record]
+The sections from [Python-era design record](#python-era-design-record) to the end of the
+page are the April 2026 analysis of worker communication, written for the Python-era
+server with Python or Rust workers, plus a "Superseded transport" note added on 2026-12-04. The analysis describes NATS
+JetStream as the command transport and recommends moving worker event emission from HTTP to
+NATS. The Python platform was removed in noetl/noetl `25bef859` (2026-08-30). [Worker
+communication on the Rust platform](#worker-communication-on-the-rust-platform) describes how
+the current Rust server and worker communicate.
+:::
+
+## Worker communication on the Rust platform
+
+Checked on 2026-12-19 against noetl/server v4.11.0 (`5562880`) and noetl/worker v7.0.12 (`a481d83`). File
+paths below are in noetl/server unless noetl/worker is named.
+
+The Rust platform kept the shape of the old design, a notification followed by an HTTP round trip,
+but replaced NATS with the EHDB command bus, and it did not move event emission off HTTP.
+Neither the command path nor event emission uses NATS.
+
+| Direction | Transport on the Rust platform |
+|---|---|
+| Server → Worker | The server publishes a command notification to the EHDB command bus, and workers claim notifications from it (`src/command_bus.rs`; noetl/worker `src/command_bus.rs`, `src/worker.rs`). |
+| Worker → Server | HTTP (one of several control-plane calls). The worker claims the command with `POST /api/commands/{event_id}/claim`, and the claim response returns the full command. It reports events with `POST /api/events`, or with `POST /api/events/seq` for a fused pair (noetl/worker `src/client/control_plane.rs`; `src/main.rs`). |
+| Worker → Server | HTTP registration, heartbeat and deregistration: `POST /api/worker/pool/register`, `POST /api/worker/pool/heartbeat` and `DELETE /api/worker/pool/deregister` (noetl/worker `src/client/control_plane.rs`, `src/worker.rs`; `src/main.rs`). |
+| Worker → Worker | None for workflow coordination. Workers do not send workflow state or routing decisions to each other. Workers do claim commands from the EHDB command bus coordinator, which a worker started with `NOETL_COMMAND_BUS_HOST` hosts (noetl/worker `src/command_bus.rs`). |
+
+**Command notifications.** The notification carries `execution_id`, `event_id`, `command_id`, `step`, `server_url` and `execution_pool`, and
+optionally a `trace` field (`src/handlers/execute.rs`). The server routes it to the EHDB writer for the execution's shard, chosen from the writers named by `NOETL_COMMAND_BUS_WRITER_ADDRS`
+(`src/command_bus.rs`). `NOETL_COMMAND_BUS` is required on both the server and the worker, and `nats` is rejected with an error
+saying the transport no longer exists (`src/command_bus.rs`; noetl/worker `src/command_bus.rs`). A worker claims notifications
+from the coordinator at `NOETL_COMMAND_BUS_CLAIM_ADDR`, on the subject filter `commands.<pool>.>` for its own pool. It takes that pool
+from `NOETL_FEED_FILTER_SUBJECT`, falling back to `NATS_SUBJECT` (default `noetl.commands`) when that is unset or blank, and refuses to
+start if it cannot resolve a pool (noetl/worker `src/worker.rs`). It then sends the claim to the `server_url` in
+the notification (noetl/worker `src/dispatch.rs`).
+
+**Registration and heartbeat.** A worker registers with the server at startup. A failed
+registration is logged but does not stop the worker. If a later heartbeat gets a 404 because
+the server does not know the worker, the worker registers again (noetl/worker `src/worker.rs`).
+
+**Command details.** The worker gets the command from the claim response, not from a separate
+`GET /api/commands/{event_id}`. That route is still registered (`src/main.rs`), and the worker still has a `fetch_command` client method, but no
+worker code calls it (noetl/worker `src/client/control_plane.rs`).
+
+**Event emission stayed on HTTP.** The proposal below to publish worker events to a NATS `noetl.events.>`
+stream, switched by `NOETL_EVENT_TRANSPORT`, was not carried over: neither the Rust server nor the worker reads
+`NOETL_EVENT_TRANSPORT`. The worker posts each event to `POST /api/events`. When `NOETL_WORKER_FUSE_LIFECYCLE` is `1`, `true`, `yes` or `on` (default off), it
+sends a tool's `call.done` and `command.completed` together in one `POST /api/events/seq` request. Fusion applies only to a step that
+runs a single tool of kind `noop`, `python`, `http`, `postgres`, `duckdb`, `rhai`, `shell`, `script` or `wasm`, has no non-empty `cases`
+array, sink or control-flow verb, is not the `__orchestrate__` drive, and completes successfully. If the server
+refuses the fused form before writing anything, the worker resends the events one at a time,
+and a 404 or 405 turns fusion off for the rest of the process (noetl/worker `src/executor/command.rs`, `src/client/control_plane.rs`).
+
+The server still accepts `POST /api/events/batch` (`src/main.rs`), but no worker code
+calls it. The "Superseded transport" note below names `POST /api/events/batch` as part of
+the HTTP event path; for the worker, that path is `POST /api/events` and the optional `POST /api/events/seq`.
+
+With `NOETL_EVENT_INGEST_PUBLISH_ONLY` on (default off), the server can publish an ingested event to the EHDB events feed
+instead of inserting it. The feed's consumers include the materializers, the gateway's live feed
+and the off-server state builder's WAL replay, and the materializer writes `noetl.event` through the
+server's `POST /api/internal/events/project`. The server still inserts the event directly when there is no usable EHDB event
+publisher, and for events of system executions (`src/handlers/event_write.rs`, `src/main.rs`; noetl/worker `src/materializer.rs`, `src/event_bus.rs`). This feed
+carries events after the worker has posted them over HTTP; it is not a worker emission
+transport.
+
+**Worker-local drive (optional).** With `NOETL_WORKER_LOCAL_DRIVE` enabled on the worker and
+`NOETL_SERVER_ADVANCE_API` enabled on the server (both default off), the worker that finished a
+step can run the next orchestration drive itself through `POST /api/executions/{execution_id}/advance`,
+instead of waiting for the system pool to drive it and for the next command to arrive over the
+command bus. The server accepts this only in the stateless off-server topology (`NOETL_STATE_BUILDER=offserver`,
+the orchestrator plugin drive enabled, and publish-only ingest active for that execution), and the
+worker does it only while it has spare slots (`NOETL_LOCAL_DRIVE_MIN_FREE_SLOTS`, default 1). When the worker asks, the server can claim the first next
+command on the worker's own pool for it and return it as `next_command`, without publishing it to
+the command bus; if no command is handed off, the worker can claim a same-pool next command
+itself through the normal claim endpoint. If local drive cannot proceed, the normal dispatch
+runs instead (noetl/worker `src/local_drive.rs`, `src/executor/command.rs`, `src/worker.rs`;
+`src/handlers/advance.rs`, `src/handlers/execute.rs`).
+
+**How the decisions landed.**
+
+| Decision below | Rust platform |
+|---|---|
+| Q1: workers should not communicate directly with each other. | Unchanged: workers do not coordinate workflow state or routing with each other. |
+| Q2: no WebSocket; NATS already provides a persistent connection. | The server has no WebSocket route (`src/main.rs`). NATS is no longer the command transport; workers pull claims from the EHDB command bus coordinator. |
+| Q3: move high-frequency worker events from HTTP to NATS. | Not adopted. Worker events go to the server over HTTP, with the optional fused `/api/events/seq` request. |
+| Q4: keep HTTP for fetching command context. | HTTP is kept, but the command now comes back in the `POST /api/commands/{event_id}/claim` response. |
+| Migration plan: NATS stream `NOETL_WORKER_EVENTS`, a server NATS consumer, and targeted `noetl.commands.{worker_id}` subjects. | Not applicable: NATS is no longer the command bus, and worker events are not published to NATS. Pool routing uses the notification's `execution_pool`, from which the command bus coordinator derives the `commands.<pool>.shard.<n>` subject (noetl/ehdb `crates/ehdb-feed/src/claim.rs`, noetl/ehdb v0.15.1 `4237479`, as pinned by worker v7.0.12), and the worker's `commands.<pool>.>` filter instead. |
+
+## Python-era design record
+
+Every section from here to the end of the page is the
+original analysis, written for the Python-era platform, which was removed in noetl/noetl `25bef859`
+(2026-08-30), together with the "Superseded transport" note added on 2026-12-04.
+
 :::caution[Superseded transport]
 The "Current State" table below describes the NATS era. Since noetl/ai-meta#212 the server
 publishes command notifications to the EHDB command bus (per-shard writers,
