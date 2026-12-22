@@ -74,3 +74,12 @@ stand-in for an object store, and `docs/wiki/Embedding.md` names the older serve
 `760f572`. The code has a GCS client and compaction (off by default), and the server pins
 `f200516`. This page follows the code.
 :::
+
+## Read-only mmap snapshots and tenant isolation
+
+For `STORE_FORMAT 3` read-only `mmap` CSR snapshots (landed in
+[noetl/ehgraph PR #51](https://github.com/noetl/ehgraph/pull/51) `fbc9594`, tagged in
+[`v0.2.0`](https://github.com/noetl/ehgraph/tree/v0.2.0) `60d3e7a`),
+container OS and base image guidance, and measured multi-tenant isolation benchmarks across
+rootless `crun`, gVisor (`runsc`), and Firecracker microVMs, see
+[Read-only mmap snapshots and tenant isolation](./tenant-isolation).

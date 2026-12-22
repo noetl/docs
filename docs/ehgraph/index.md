@@ -15,8 +15,12 @@ same log format, tools, grants, sessions and budgets in both:
 - **Embedded**: in-process inside noetl-server, which mounts the `noetl-cluster` domain at
   `/ehgraph/noetl-cluster`.
 
-This section describes ehgraph at git **`f200516`** (2026-11-10). ehgraph has **no release
-tag**; noetl-server has pinned that revision since v3.156.2 and still does at v3.165.5
+This section describes ehgraph at git **`f200516`** (2026-11-10). ehgraph had **no release
+tag** at that revision. A later release, [`v0.2.0`](https://github.com/noetl/ehgraph/tree/v0.2.0)
+(`60d3e7a`), added `STORE_FORMAT 3` read-only `mmap` CSR snapshots (not supported by the `f200516`
+embedded pin, which refuses files newer than format 2); see
+[Read-only mmap snapshots and tenant isolation](./tenant-isolation). noetl-server has pinned
+`f200516` since v3.156.2 and still does at v3.165.5
 (`Cargo.toml`, `ehgraph = { git = ..., rev = "f200516..." }`). The long form is
 [The NoETL Book, Chapter 15](https://book.noetl.dev/ch15-00-ehgraph.html).
 
@@ -97,3 +101,6 @@ Every element carries `source: instance-registry`. A lapsed lease is retired wit
 - [Model and queries](./model-and-query): the data model, openCypher, Query API v2, Bolt and
   transactions.
 - [Operations](./operations): health, metrics, backup, compaction and memory budgets.
+- [Read-only mmap snapshots and tenant isolation](./tenant-isolation): native `STORE_FORMAT 3`
+  read-only `mmap` CSR snapshots, container OS and base images, and measured rootless `crun`,
+  gVisor (`runsc`), and Firecracker microVM isolation benchmarks.
