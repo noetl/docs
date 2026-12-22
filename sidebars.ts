@@ -221,7 +221,7 @@ const sidebars: SidebarsConfig = {
         type: 'doc',
         id: 'ehgraph/index',
       },
-      items: ['ehgraph/model-and-query', 'ehgraph/operations'],
+      items: ['ehgraph/model-and-query', 'ehgraph/operations', 'ehgraph/tenant-isolation'],
     },
     {
       type: 'category',
