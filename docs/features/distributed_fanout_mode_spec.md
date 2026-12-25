@@ -4,6 +4,156 @@ title: Optional Distributed Fan‑Out Mode (Non‑standard Profile)
 description: An optional execution profile for distributing loop iterations across workers without contradicting DSL v2 semantics
 ---
 
+:::caution[Python-era design proposal]
+The sections from [Python-era distributed fan-out mode](#python-era-distributed-fan-out-mode) to the end of the
+page are a design proposal for an optional "distributed fan-out" profile, written for the Python-era platform,
+which noetl/noetl removed in `25bef859` (2026-08-30). The profile as specified here is not implemented on the Rust platform, and its activation
+keys (`loop_mode: fanout`) do not exist there. [Distributed fan-out mode on the Rust
+platform](#distributed-fan-out-mode-on-the-rust-platform) describes how loop iterations are dispatched and
+distributed today.
+:::
+
+## Distributed fan-out mode on the Rust platform
+
+Checked on 2026-12-24 against noetl/server v4.11.3 (`5379ba34`), noetl/worker `main` (`7d712ea`), noetl/tools v6.6.0 (`293bdd18`) and noetl/cli v9.27.0 (`beb1a9f`). File paths below are in
+noetl/server unless another repository is named. For cursor loops, see
+[Cursor-driven loops — implementation status](./noetl_cursor_loop_implementation.md).
+
+The Rust platform has no separate fan-out profile. A sequential or parallel `loop:` on a step other than
+`start` is expanded by the orchestrator (`orchestrate-core`, which runs on the server or as the
+off-server `__orchestrate__` drive on the system worker pool) into one ordinary command per iteration; a loop on
+`start` is expanded by the server's initial dispatch, and a cursor loop alternates claim commands with body
+commands. The resulting commands are published to the execution's
+worker pool, where the workers of that pool claim them as competing
+consumers. So the iteration commands of `loop.spec.mode: parallel` can run at the same time on different workers
+of the pool, although one worker may claim several of them. There is no `loop_mode`, no `executor.spec` fan-out policy,
+and no shard, fan-in or reducer machinery of the kind the proposal below describes.
+
+### Loop modes
+
+| Field | Behaviour on the Rust platform |
+|---|---|
+| `loop.in` | Collection expression. Required for `sequential` and `parallel`; a cursor loop uses `loop.cursor` instead (`orchestrate-core/src/parse.rs`). |
+| `loop.iterator` | Name under which each item is bound. Must not be empty. |
+| `loop.spec.mode: sequential` (default) | Dispatches iteration 0 on entry, then the next iteration each time the previous one completes (`orchestrate-core/src/orchestrator.rs`, `orchestrate-core/src/playbook.rs`). |
+| `loop.spec.mode: parallel` | Dispatches every item at once on entry (`orchestrate-core/src/orchestrator.rs`). |
+| `loop.spec.mode: cursor` | Claim-based loop: the orchestrator runs the `loop.cursor.claim` SQL as a tool command, fans the step body out over the claimed rows, and re-claims until a claim returns no rows. |
+| `loop.spec.max_in_flight` | Parsed but not read. The parser warns that it does not bound fan-out, because a parallel loop dispatches every item at once, and points cursor loops to `loop.spec.frame.row_concurrency` (`orchestrate-core/src/parse.rs`). |
+| `loop.spec.frame.row_concurrency` | Cursor loops only. Bounds how many body commands of one frame are in flight. Defaults to 1 and is floored at 1 (`orchestrate-core/src/orchestrator.rs`). `loop.spec.frame.max_rows` also defaults to 1, and the orchestrator only injects `__frame_max_rows` into the claim SQL for rendering; the claim is bounded by it only if the authored SQL enforces the bound, typically with `LIMIT {{ __frame_max_rows }}`. |
+| `loop_mode`, `executor` | Not part of the server's playbook grammar. Neither is in the server's known-key lists (`orchestrate-core/src/parse.rs`), and no runtime reads `loop_mode`. The CLI's local runtime accepts a CLI-only top-level `executor:` block (`profile`, `requires`, `spec.entry_step`, `spec.final_step`; noetl/cli `src/dsl/mod.rs`), which has no `loop_mode`. The step-level fragment in section 3.2 below also has no `tool`, which every step needs (`orchestrate-core/src/playbook.rs`). |
+
+When a sequential or parallel loop step other than `start` is entered, the orchestrator evaluates `loop.in`
+(`orchestrate-core/src/evaluator.rs`). An array is used as is; an object becomes a list of
+`{key, value}` items; a non-negative integer `n` becomes `[0, n)`, and a negative or floating-point number (including `3.0`)
+becomes an empty collection; a string is parsed as a JSON array or otherwise split
+on commas and newlines. A `null` or boolean result fails the execution with a validation error that names the
+loop step. An empty collection emits `step.enter` and a synthetic `step.exit` with an empty result, so the
+step's `next` arcs still run, and dispatches no command.
+
+If the `start` step itself has a `loop:`, the server's initial dispatch handles it
+(`src/handlers/execute.rs`). It requires `loop.in` to resolve to a JSON array, with no object, number or
+string coercion, and it follows the same parallel/sequential rule for the first dispatch: a sequential
+loop on `start` gets only iteration 0 there, and the orchestrator dispatches the later iterations. An empty array
+emits `step.enter` with `iterations_expected: 0` and no command and no `step.exit`. The initial dispatch does not
+handle `mode: cursor`: a cursor loop on `start` without an array-valued `loop.in` fails the execute request
+with a validation error, and one that also has a non-empty array-valued `loop.in` dispatches only iteration 0, as a collection item.
+Neither the claim loop nor, in that case, any later iteration runs, so with more than one item the step never
+completes. Put a cursor loop on a step that another step routes to.
+
+### Iteration commands and distribution
+
+- **One command per iteration.** Each iteration is built by `build_iteration_command`
+  (`orchestrate-core/src/commands.rs`). The item is bound under the iterator name and under
+  `iter.<iterator>`; `_index` / `iter._index` is the zero-based index and `_total` / `iter._total` is the
+  iteration count (for a cursor body, the row count of the frame). For a single-tool step other than `rhai`, the item, `_index` and `_total` are also
+  added to the tool's `args`. A tool pipeline's `task_sequence` configuration is a list, so nothing is added to
+  its tasks' `args`; pipeline tasks see the iteration values through the command's render context. A tool pipeline becomes one `task_sequence` command, so the
+  whole pipeline of one iteration runs on the worker that claims that command.
+- **Iteration identity.** The server stores each iteration command with the id
+  `<execution_id>:<step>:<event_id>:i<index>` and records `iteration_index`, `iteration_total`,
+  `iterator_step` and `item_var` in the `command.issued` metadata (`src/handlers/execute.rs`). The iteration command metadata has no
+  `loop_id`, `shard_id` or `iter_key`.
+- **Workers.** Iteration commands are ordinary commands. They are published to the execution's pool segment:
+  an `execution_pool` override if one is set, otherwise `system` or `subscription` for playbook paths under
+  `system/` or `subscription/`, otherwise `shared` (`src/handlers/execute.rs`). Workers of that pool claim
+  commands from the EHDB command bus as competing consumers, so each command goes to exactly one worker
+  (noetl/worker `src/command_bus.rs`). Parallel iterations can therefore run at the same time on different
+  workers of the pool, but placement is up to which worker claims each command. Each worker runs at most `WORKER_MAX_CONCURRENT` commands at once (default 4,
+  noetl/worker `src/config.rs`). The worker that claims an iteration command runs only that command; it does not
+  expand the loop.
+- **Sharding is per execution, not per iteration.** The server maps an `execution_id` to one of 4096
+  xxHash64 partitions and then to `partition % NOETL_SHARD_COUNT` (`NOETL_SHARD_COUNT` defaults to 1), and
+  execution-affinity forwarding between server replicas is opt-in: it is inert unless
+  `NOETL_EXECUTION_AFFINITY=true`, `NOETL_SHARD_COUNT` is greater than 1, and `NOETL_PEER_URL_TEMPLATE` is set
+  (`src/sharding.rs`, `src/state.rs`). Every iteration command of an execution
+  belongs to that one execution, so all of them map to the same execution-affinity shard. Command-bus routing
+  is separate: per-shard command subjects for the system pool, controlled by `command_shard_count` and the
+  shard-subject route flag, are off by default (`src/handlers/execute.rs`). On the worker, `AffinityConfig`
+  (noetl/worker `src/sharding.rs`) is runtime-inert: nothing outside tests reads it. The worker's
+  `NOETL_SHARD_INDEX` / `NOETL_SHARD_COUNT` affect EHDB event-log shard ownership only when
+  `NOETL_EHDB_EVENTLOG_BACKEND=durable_segment` is selected (default `local_reference`, noetl/worker
+  `src/ehdb/eventlog_backend.rs`).
+
+### Completion, results and failure
+
+- **Fan-in (sequential and parallel loops).** The orchestrator emits one `step.enter` whose context carries `iterations_expected` (for a loop on
+  `start`, the server's execute handler emits it, with the value under `result.context`). The step
+  completes only when that many distinct iteration `command_id`s have completed; completions are deduplicated
+  by `command_id` (`orchestrate-core/src/state.rs`). The step result is then the list of per-iteration
+  results in arrival order, which in parallel mode may differ from dispatch order. When the completed loop
+  step's `next` arcs are evaluated, `event.name` is set to `loop.done` (`orchestrate-core/src/orchestrator.rs`).
+  There is no `fanin.*` projection. A `mode: cursor` loop works differently: its `step.enter` carries
+  `__cursor_loop: true`, claim and body completions do not complete the step, and the step completes only when a
+  claim returns no rows, with the result `{"cursor": "drained", "frames": N}`.
+- **Sequential re-evaluation.** Before dispatching the next sequential iteration, the orchestrator evaluates
+  `loop.in` again against the current context and picks the item at the next index, while
+  `iterations_expected` stays at the count from entry. If the collection no longer has an item at that index, no
+  further iteration is dispatched in that pass, and the step does not complete unless a later completion event
+  re-evaluates `loop.in` to a collection that has an item at that index.
+- **Failure.** A `command.failed`, `action_failed` or `step_failed` event marks the step failed
+  (`orchestrate-core/src/state.rs`). All iterations of a loop step share that one step state. On a
+  `command.failed` trigger the orchestrator issues no commands and, if no step is still running, ends the
+  execution with `playbook.failed` (`orchestrate-core/src/orchestrator.rs`). A failed step does not count as
+  running, and sibling iterations are not tracked as separate running steps, so in parallel mode
+  `playbook.failed` can be emitted while other iterations are still executing. A later `command.issued`,
+  `command.claimed` or `command.started` event for a sibling iteration sets the step back to a running state.
+  For sequential and parallel loops, later sibling `command.completed` events still count toward
+  `iterations_expected`, but the step can reach that count only if the failed iteration's own `command_id`
+  completes as well. The step's state then follows the latest of these events: a sibling iteration issued, claimed or
+  started afterwards sets it back to a running state, where it stays after that sibling completes, and a later
+  sibling failure marks it failed again. There is no fail-fast, partial-success or allow-partial policy.
+- **Retries.** Retries inside an iteration are the tool's own `retry:` settings or, in a tool pipeline,
+  a `spec.policy.rules` rule whose matching `then.do` (or `else.then.do`
+  for a catch-all rule) is `retry`; the other verbs (`jump`, `break`, `fail`, `continue`) control pipeline flow (noetl/tools
+  `src/tools/task_sequence.rs`). `tool.eval` is deprecated and inert: it is validated, but no runtime
+  evaluates it (`orchestrate-core/src/playbook.rs`). There is no server-side job-level retry of a failed
+  iteration. If a worker dies while holding a claimed command, the server's orphan-command sweep ends the
+  execution with `playbook.failed`, after a worker-heartbeat TTL and a grace period, when the execution's latest
+  outstanding `command.claimed` belongs to a worker that is no longer live, instead of re-queueing the command (`src/handlers/orphan_sweep.rs`).
+- **Events.** The runtime does not emit `loop.fanout.started`, `loop.shard.enqueued`,
+  `loop.shard.started`, `loop.shard.done`/`failed` or `loop.fanin.completed`. The replay projection still
+  recognises `loop.shard.done`, `loop.shard.failed` and `loop.fanin.completed` if such events exist in a log,
+  grouped by the loop id it reads from `meta.loop_id`, `meta.loop_event_id` or `meta.__loop_epoch_id`
+  (`src/services/replay.rs`).
+
+### Proposal items compared with the Rust platform
+
+| Python-era proposal below | Rust platform |
+|---|---|
+| Activation through `executor.spec.loop_mode: fanout` or `step.spec.loop_mode: fanout` | No `loop_mode`. Parallel distribution is `loop.spec.mode: parallel`. |
+| Server splits the iteration space into shards, each an independent step run | One command per iteration (parallel) or one at a time (sequential), all under the same step |
+| `loop_id`, `shard_id`, `iter_key` identifiers | `<execution_id>:<step>:<event_id>:i<index>` command ids and `iteration_index` metadata |
+| Fan-in tracker with complete / failed / partial states and `fanin.*` for `next[].when` | For sequential and parallel loops, completion by counting distinct iteration `command_id`s; `event.name == "loop.done"` on the loop step's arcs |
+| Tool-level `eval` flow control and worker-local retry | `tool.eval` is inert; use tool `retry:` or pipeline `spec.policy.rules` |
+| Job-level retry of shard runs | None; a dead worker's claimed command leads to `playbook.failed` through the orphan sweep |
+| Reducer API (`set_shared`) | Not present. Aggregate in a later step that reads the sequential or parallel loop step's result list or external storage. |
+| `fanout.fail_fast`, `fanout.allow_partial`, `fanout.max_job_retries` | Not present |
+
+## Python-era distributed fan-out mode
+
+Every section from here to the end of the page is the original design proposal, written for the Python-era
+platform, which was removed in noetl/noetl `25bef859` (2026-08-30).
+
 # Optional Distributed Fan‑Out Mode (Non‑Standard Profile)
 
 This document defines an **optional** “distributed fan‑out” execution profile for NoETL DSL v2. It is designed to **coexist** with the **DSL v2** model (single-worker step run executing `step.tool` pipelines with tool-level `eval`) without contradicting it.
