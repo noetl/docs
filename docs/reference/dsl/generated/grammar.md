@@ -7,7 +7,7 @@ description: Every NoETL playbook construct and field, generated from the parser
 # Grammar
 
 :::info[Generated]
-Generated from [noetl/server@99388d1f3227](https://github.com/noetl/server/tree/99388d1f322795f73eab7f97ceb0dfb4b27ebf33/orchestrate-core/schema) (orchestrate-core 0.3.8). **Do not edit**: change the Rust types and regenerate. Machine-readable copies live on [noetl.ai](https://noetl.ai).
+Generated from [noetl/server@add89e2a7450](https://github.com/noetl/server/tree/add89e2a745006d22670177f988e1e00350b17f3/orchestrate-core/schema) (orchestrate-core 0.3.8). **Do not edit**: change the Rust types and regenerate. Machine-readable copies live on [noetl.ai](https://noetl.ai).
 :::
 
 ## Playbook
