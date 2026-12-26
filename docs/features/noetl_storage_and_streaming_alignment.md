@@ -3,6 +3,171 @@ sidebar_position: 50
 title: Storage and Streaming Alignment with RisingWave
 ---
 
+:::caution[Python-era architecture proposal]
+The sections from [Python-era storage and streaming alignment](#python-era-storage-and-streaming-alignment)
+to the end of the page describe a Python-era proposal to align NoETL's `TempStore`, streaming execution,
+and playbook DSL (`source`/`table`/`mv`/`sink`) with RisingWave. The Python platform was removed in
+noetl/noetl `25bef859` (2026-08-30), and the RisingWave disk-cache pools, `noetl-compactor` role,
+1-second barrier cadence, and declarative `source`/`table`/`mv`/`sink` step kinds were not implemented on
+the Rust platform.
+[Storage and streaming alignment on the Rust platform](#storage-and-streaming-alignment-on-the-rust-platform)
+describes how storage, result externalization, EHDB tiers, sharding, and streaming primitives work today.
+:::
+
+## Storage and streaming alignment on the Rust platform
+
+Checked on 2026-12-25 against noetl/server v4.11.4 (`99388d1f`), noetl/worker `main` (`bb20bda1`,
+post-v7.1.0), noetl/tools v6.6.0 (`293bdd18`), and noetl/cli v9.27.0 (`beb1a9f5`). File paths below are
+in noetl/server unless another repository is named. For result-store details and connection pooling, see
+[NoETL Data Plane Architecture](./noetl_data_plane_architecture.md).
+
+The Rust platform did not adopt RisingWave's architecture, two-pool local disk cache, barrier/checkpoint
+coordinator, compactor role, or declarative `source`/`table`/`mv`/`sink` step kinds. Instead, it separates
+control-plane events from large result payloads through server-mediated result and object APIs, replaces
+NATS JetStream command transport with the EHDB command bus, embeds opt-in EHDB storage tiers in the
+worker, and implements incremental message consumption through the `subscription` tool, the
+`WORKER_MODE=subscription` listener runtime, and cursor loops.
+
+### Event log, command bus, and EHDB tiers
+
+- **Authoritative event store.** PostgreSQL's `noetl.event` table remains the authoritative append-only
+  execution event store, alongside control-plane tables such as `noetl.execution`. `noetl.result_store` is
+  demoted to a transitional dual-write fallback when `NOETL_RESULT_MINT_AUTHORITATIVE` is enabled on
+  workers, and inserts into `noetl.result_store` are skipped when `NOETL_RESULT_STORE_DUAL_WRITE=false` on
+  the server. `noetl.object_store` holds object bytes whenever the effective object backend is Postgres
+  (the default when `NOETL_OBJECT_STORE_BACKEND` is unset or unrecognized, and the fallback when `gcs` is
+  selected without `NOETL_OBJECT_STORE_GCS_BUCKET`), while `gcs` with a non-empty bucket stores object
+  bytes in GCS.
+- **Command bus.** NATS JetStream is no longer the server-to-worker command transport. `NOETL_COMMAND_BUS`
+  is required with no default and explicitly rejects `nats` because the NATS command bus was removed. It
+  accepts `ehdb` (the production setting) or the transitional `shadow` value, which still publishes to EHDB
+  but logs a NATS-removed error on every command notification that reaches the bus-publish path and only
+  warns if the EHDB publish fails (`src/command_bus.rs`, `src/handlers/execute.rs`).
+- **Embedded EHDB tiers.** The worker embeds `ehdb-reference` v0.15.1 (`noetl/worker` `Cargo.toml`). Its
+  per-tier `off` / `shadow` / `primary` selection matrix covers the five `PlatformTier` values
+  `EventLog`, `Projection`, `Kv`, `Object`, and `Vector` (`noetl/worker` `src/ehdb/backends.rs`).
+  Separately, the durable tier service's `StoreTier` enum defines `EventLog`, `Projection`, `Catalog`,
+  `Kv`, and `Object` (`noetl/worker` `src/ehdb/store_tier.rs`), of which `SERVE_WIRED_TIERS` lists
+  `eventlog` and `projection` (`noetl/worker` `src/ehdb/primary_serve.rs`); for `projection`, only the
+  worker write path consults that primary-serve decision, while server projection reads are selected
+  independently by `NOETL_EHDB_PROJECTION_READ_SOURCE` (`src/handlers/ehdb_projection_read.rs`,
+  `src/services/orch_snapshot.rs`): `postgres` (default) reads `noetl.projection_snapshot`, while `verify`,
+  `tier`, and `wal` can serve validated state from the EHDB projection tier.
+- **Worker EHDB event-log backend.** `NOETL_EHDB_EVENTLOG_BACKEND` defaults to `local_reference`
+  (pod-local JSONL). Selecting `durable_segment` switches the EHDB event-log tier to segmented,
+  CRC-framed, `fsync`'d files with shared-medium replication (`noetl/worker`
+  `src/ehdb/eventlog_backend.rs`).
+
+### Result storage, object tier, and Arrow IPC
+
+- **Uniform externalization.** In `build_call_done_result` (`noetl/worker` `src/executor/command.rs`),
+  scrubbed step results up to `NOETL_EVENT_RESULT_CONTEXT_MAX_BYTES` (default `100 * 1024` = 102,400
+  bytes) ride inline in the event payload. Control-plane `__orchestrate__` drive results always stay
+  inline regardless of size so the server can decode them without a store round-trip.
+- **Server-mediated result store.** Over-budget results are uploaded to `PUT /api/result/{execution_id}`
+  (`src/handlers/result_store.rs`, `src/services/result_store.rs`), which returns `store: "db"` and a
+  `noetl://execution/<eid>/result/<name>/<id>` URI resolved via `GET /api/result/resolve?ref=...`. When
+  `NOETL_RESULT_STORE_DUAL_WRITE=false` (default `true`), the handler mints the URI without inserting
+  into `noetl.result_store`. Producer staging (`NOETL_RESULT_PRODUCER_STAGE`) must be enabled on every
+  producing worker before disabling dual-write: the result materializer
+  (`NOETL_RESULT_MATERIALIZER_ENABLED`, which also requires `NOETL_RESULT_MATERIALIZER_SOURCE`;
+  `noetl/worker` `src/result_materializer.rs`) fetches missing payloads via `GET /api/result/resolve` and
+  therefore cannot populate the object tier on its own once dual-write is off, and producer staging is
+  best-effort so a staging failure has no durable fallback when dual-write is off. `GET /api/result/resolve`
+  falls back only to `.json` objects in the object tier; tabular results tiered as Arrow Feather return
+  404 there and require worker-side `resolve_by_urn` (`src/services/result_store.rs`).
+- **Object tier (Feather/JSON).** An optional object tier rides `PUT`/`GET /api/internal/objects/{*key}`
+  (`src/handlers/objects.rs`), backed by `NOETL_OBJECT_STORE_BACKEND=postgres` (default,
+  `noetl.object_store`) or `gcs` (`NOETL_OBJECT_STORE_GCS_BUCKET`, falling back to Postgres with a
+  warning if the bucket is unset; `src/services/object_backend.rs`). S3 is not a server object-store
+  backend. On the worker, `NOETL_RESULT_PRODUCER_STAGE` enables direct producer writes to the object tier
+  (`noetl/worker` `src/result_producer_stage.rs`), `NOETL_RESULT_URI_RESOLVE` enables object-tier URI
+  resolution (`resolve_by_urn`), and `NOETL_RESULT_MINT_AUTHORITATIVE` also enables the authoritative
+  materializer writer (requiring `NOETL_RESULT_MATERIALIZER_SOURCE`) and switches the emitted `_ref`
+  accessor to the canonical URI (`noetl/worker` `src/result_resolver.rs`, `src/executor/command.rs`).
+- **Same-node Arrow IPC cache.** For over-budget results, the worker makes a best-effort write to
+  `noetl-arrow-cache` (`ArrowIpcSharedMemoryCache`) — encoding tabular `{columns, rows}` outputs as Arrow
+  IPC stream bytes (`noetl/tools` `src/arrow_codec.rs`) and non-tabular outputs as JSON — and attaches an
+  `ipc` (`IpcHint`) field to the `result_ref` envelope when that write succeeds (`noetl/worker`
+  `src/executor/command.rs`). If shared-memory staging fails, the durable `result_ref` is emitted without
+  `ipc`; if the durable `PUT` fails, the worker degrades to a shm-only `kind: "arrow_ipc"` hint; if both
+  fail, it emits a status-only result. No Rust worker or tool consumer currently reads
+  `ArrowIpcSharedMemoryCache` back: the worker resolves references automatically during template/context
+  binding (`resolve_context_references` in `noetl/worker` `src/executor/command.rs`, which uses
+  `resolve_by_urn` for Feather/JSON object-tier reads only when `NOETL_RESULT_URI_RESOLVE` or
+  `NOETL_RESULT_MINT_AUTHORITATIVE` is set, and otherwise calls `GET /api/result/resolve`), and playbooks
+  can fetch JSON references explicitly through the `artifact` tool (`action: get`, which delegates
+  internally to `result_fetch` and falls back to HTTP `/api/result/resolve` when no Flight service is
+  available, so it cannot fetch Feather-only tabular results; `result_fetch` itself is not a
+  playbook-admitted `ToolKind`).
+- **DuckDB and cloud storage tools.** `duckdb` and `ducklake` are playbook tool kinds rather than a
+  `TempStore` tier. Both remain registered regardless of build features: `duckdb-integration` selects the
+  real DuckDB implementation instead of a stub that returns an opt-in error, while `ducklake` is compiled
+  unconditionally and delegates to `DuckdbTool` (`noetl/tools` `src/tools/mod.rs`, `src/tools/ducklake.rs`).
+  `ToolKind::Gcs` is retired and unimplemented by workers (`orchestrate-core/src/playbook.rs`), and there
+  is no `s3` `ToolKind`.
+
+### Streaming, subscriptions, and spooling
+
+- **No RisingWave DSL step kinds.** Declarative `source`, `table`, `mv`, and `sink` step kinds do not
+  exist. A playbook `Step` recognizes and retains only `step`, `desc`, `spec`, `when`, `args`, `vars`
+  (parsed and ignored), `set`, `loop`, `tool`, and `next`, and every step requires a `tool`
+  (`orchestrate-core/src/playbook.rs`, `orchestrate-core/src/parse.rs`). Unknown scalar keys such as
+  `kind:`, `upstream:`, `storage:`, `delivery:`, `schema:`, or `primary_key:` are ignored on the
+  execute path and only produce warnings when warning collection is enabled (`parse_playbook_with`).
+- **Bounded subscriptions and NATS tool.** Playbook steps consume messages incrementally via
+  `tool.kind: subscription` (`noetl/tools` `src/tools/subscription.rs`, `src/tools/source/`), which
+  supports bounded `poll` for `nats`, `pubsub`, `kafka`, and `timer` sources; out-of-band
+  `ack`/`nack`/`term` are implemented for `nats` and `pubsub` only (`kafka` and `timer` return an
+  unsupported-operation error; `noetl/tools` `src/tools/source/mod.rs`), and `extend` / `publish` are
+  Pub/Sub-only. The `nats` tool (`noetl/tools` `src/tools/nats.rs`) also exposes bounded `js_consume`
+  and playbook-facing NATS KV and Object Store operations.
+- **Continuous subscription runtime and store-and-forward spooling.** In addition to the bounded playbook
+  tool, workers can run in `WORKER_MODE=subscription` (`noetl/worker` `src/main.rs`,
+  `src/subscription.rs`), holding a `kind: Subscription` catalog resource's source open and dispatching an
+  execution per received message. Optional `spool:` store-and-forward buffering belongs to that
+  `kind: Subscription` resource (`noetl/worker` `src/spool_runtime.rs`, `noetl/tools` `src/spool/mod.rs`)
+  and supports `spool.backend` values `nats_object` (default), `local_disk`, `gcs`, and `s3`. Under
+  `spool.backend: nats_object`, circuit-breaker state is persisted in the `noetl_subscription_circuit` NATS
+  KV bucket — the only remaining live internal platform NATS KV write path in the worker (playbook steps
+  can still call `kv_put` via `tool.kind: nats`).
+- **Iteration.** Playbooks express incremental batch work with `loop.spec.mode: cursor` (`loop.cursor.claim`
+  and `loop.spec.frame`, of which only `max_rows` and `row_concurrency` are read by the orchestrator; the
+  other frame fields are advisory) rather than a RisingWave Source/Table/MV/Sink chain.
+
+### Sharding, vnodes, and execution affinity
+
+- **Partitioning.** Executions map to 4,096 partitions using xxHash64 (fixed seed `0`) over the 8
+  little-endian bytes of `execution_id`, then `partition % NOETL_SHARD_COUNT` (default `1`;
+  `NOETL_SHARD_COUNT` should divide 4,096 so partition compatibility holds; `src/sharding.rs`).
+- **Execution affinity.** Server-side `NOETL_EXECUTION_AFFINITY` is opt-in (default `false`) and becomes
+  active only together with `NOETL_SHARD_COUNT > 1` and `NOETL_PEER_URL_TEMPLATE` (`src/affinity.rs`,
+  `src/state.rs`). On the worker, `AffinityConfig` (`noetl/worker` `src/sharding.rs`) is runtime-inert
+  after the NATS pull loop was removed; no cooperative NAK steering runs. Worker `NOETL_SHARD_INDEX` and
+  `NOETL_SHARD_COUNT` apply only to worker EHDB event-log shard ownership when
+  `NOETL_EHDB_EVENTLOG_BACKEND=durable_segment` is selected (`noetl/worker`
+  `src/ehdb/eventlog_backend.rs`), and are ignored under the default `local_reference` backend.
+- **No barriers or compactor.** There is no 1-second barrier/checkpoint coordinator and no
+  `noetl-compactor` service.
+
+### Comparison with the Python-era proposal below
+
+| Python-era proposal below | Rust platform |
+| --- | --- |
+| Python `TempStore` with `MEMORY` / `KV` / `DISK` / `S3` / `GCS` / `DB` / `DUCKDB` / `EVENTLOG` router | Uniform worker externalization (`<= 100 KiB` inline by default) to `PUT /api/result/{execution_id}` (`store: "db"`) and optional `/api/internal/objects/{*key}` tier (`postgres` default or `gcs`). |
+| Two-pool local `DISK` cache (`NOETL_STORAGE_LOCAL_*`, `DiskCacheBackend`, `recover_mode=Quiet`) | Not implemented on the Rust platform. None of the `NOETL_STORAGE_LOCAL_*` env vars exist. |
+| `NOETL_STORAGE_CLOUD_TIER=s3\|gcs` and `NOETL_S3_ENDPOINT` | Not implemented in the platform runtime (`NOETL_S3_ENDPOINT` appears only in an env-gated S3 spool test). Server object tier uses `NOETL_OBJECT_STORE_BACKEND=postgres\|gcs` and `NOETL_OBJECT_STORE_GCS_BUCKET`; S3 is not a server object-store backend. |
+| Tier 1.5 same-node Arrow IPC shared memory with consumer read + fallback | Worker makes a best-effort write to `noetl-arrow-cache` (Arrow IPC for tabular outputs, JSON otherwise) and attaches `ipc` (`IpcHint`) on `result_ref`, but no Rust consumer reads the shm cache back today. |
+| NATS JetStream command transport; NATS Object Store removed | NATS command bus removed (`NOETL_COMMAND_BUS` requires `ehdb` or transitional `shadow` and rejects `nats`). Playbook `nats` tool still supports NATS KV/Object/JetStream, and `WORKER_MODE=subscription` spooling defaults to `spool.backend: nats_object` with `noetl_subscription_circuit` KV. |
+| Declarative `source` / `table` / `mv` / `sink` step kinds | Not implemented. Use `tool.kind: subscription` (or `WORKER_MODE=subscription` listeners) and `loop.spec.mode: cursor`. |
+| 1-second barrier cadence, `noetl-compactor`, formalized vnodes | No barrier coordinator or compactor. Executions hash to 4,096 partitions then `% NOETL_SHARD_COUNT` (default `1`); `NOETL_EXECUTION_AFFINITY` is opt-in; worker `AffinityConfig` is runtime-inert. |
+| Migration shims (`store: object` rewrite, `StoreTier.OBJECT`, `nats_object://` `StorageDeprecationError`) | Python-only and removed with the Python platform; none exist in Rust. |
+
+## Python-era storage and streaming alignment
+
+Every section from here to the end of the page is the original architecture proposal, written for the
+Python-era platform, which was removed in noetl/noetl `25bef859` (2026-08-30).
+
 # NoETL Storage and Streaming Alignment with RisingWave
 
 ## Summary
