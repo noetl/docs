@@ -4,6 +4,280 @@ description: Event-sourced system state, worker-side loop batching, Arrow IPC sh
 sidebar_position: 30
 ---
 
+:::caution[Python-era runtime specification]
+The sections from [Python-era distributed runtime](#python-era-distributed-runtime) to the end of the
+page describe the Python-era distributed runtime and event-sourced shared-memory specification. The
+Python platform was removed in noetl/noetl `25bef859` (2026-08-30), and its `noetl.stage` / `noetl.frame`
+lease workflow, NATS JetStream command/event transport, standalone `noetl-projector` deployable,
+multi-cloud `PayloadStore` Python adapters, and YAML runtime config schema were not carried over as
+specified. [Distributed runtime on the Rust platform](#distributed-runtime-on-the-rust-platform) describes
+how the control plane, command and event buses, result externalization, Arrow IPC cache, projections,
+EHDB tiers, and sharding work on the current Rust platform.
+:::
+
+## Distributed runtime on the Rust platform
+
+Checked on 2026-12-26 against noetl/server v4.11.6 (`add89e2a`), noetl/worker `main` (`3edab647`,
+post-v7.1.0), noetl/tools v6.6.0 (`293bdd18`), and noetl/cli v9.27.0 (`beb1a9f5`). File paths below are
+in noetl/server unless another repository is named. For related details, see
+[NoETL Data Plane Architecture](./noetl_data_plane_architecture.md),
+[NoETL Async Sharded Architecture](./noetl_async_sharded_architecture.md),
+[Distributed Fan-Out Mode Spec](./distributed_fanout_mode_spec.md),
+[Storage and Streaming Alignment with RisingWave](./noetl_storage_and_streaming_alignment.md), and
+[Event-Sourced Runtime Implementation Status](./event_sourced_runtime_status.md).
+
+The Rust platform keeps PostgreSQL `noetl.event` as the server's execution event log
+(append-only under normal execution writes) and separates control-plane orchestration from large result
+payloads, but it does not implement the Python-era `noetl.stage` / `noetl.frame` lease API, NATS
+JetStream command and event transport, standalone `noetl-projector` StatefulSet, or pluggable multi-cloud
+`EventStorePort` / `PayloadStore` / `ProjectionStorePort` Python adapters.
+
+### Control plane, tables, and HTTP surface
+
+- **Active control-plane tables.** PostgreSQL's `noetl.event` table is the server's execution event store in every mode.
+  With `PRIMARY_SERVE_ACTIVATED = true` in `noetl/worker` `src/ehdb/eventlog.rs`, worker `primary` mode
+  (`NOETL_EHDB_EVENTLOG`) only lets the worker's EHDB event-log tier report itself as serving, and only
+  when `NOETL_EHDB_ENABLED` is on and the durable tier service is reachable and in parity (`noetl/worker`
+  `src/ehdb/eventlog.rs`, `src/ehdb/primary_serve.rs`).
+  `noetl.event` is append-only under normal execution writes, with explicit administrative exceptions for
+  opt-in old-partition pruning on the internal cleanup route (`src/handlers/internal.rs`) and
+  `parent_execution_id` repair/backfill (`src/handlers/ehdb_parent_backfill.rs`). Active runtime tables
+  alongside it include `noetl.command` (command rows inserted as `PENDING` and used as a fallback lookup
+  for command claim/get while claims are recorded as `command.claimed` events in `noetl.event`, except
+  claims of the reserved `__orchestrate__` meta-command, which suppress that event
+  (`src/handlers/events.rs`); `POST /api/internal/cleanup/purge` accepts `command_retention_days`
+  (default 7; values `<= 0` skip command cleanup) for rows with `completed_at` set, though no current
+  Rust code sets `completed_at`, `src/handlers/execute.rs`, `src/handlers/events.rs`,
+  `src/services/internal.rs`), `noetl.projection_snapshot` (orchestrator state snapshots), `noetl.runtime`
+  (PostgreSQL worker-pool liveness registry used by `/api/worker/pool/*`), `noetl.event_dead_letter`, `noetl.result_store`
+  (authoritative result store by default; transitional dual-write fallback once
+  `NOETL_RESULT_MINT_AUTHORITATIVE` is enabled), and `noetl.object_store` (durable object bytes when the
+  effective object backend is Postgres).
+- **Unused and legacy DDL tables.** `db/ddl/postgres/schema_ddl.sql` still defines `noetl.execution`,
+  `noetl.stage`, `noetl.frame`, `noetl.result_ref`, `noetl.manifest`, `noetl.manifest_part`,
+  `noetl.projection`, and `noetl.outbox`. `noetl.execution` has no execution-path reader or writer (its
+  trigger was dropped in `schema_ddl.sql` and execution status is derived from `noetl.event`; only the
+  administrative report in `src/handlers/dead_data.rs` counts its rows, noting that it is surveyed rather
+  than classified as dead). No Rust code reads or writes `noetl.stage`, `noetl.frame`, `noetl.result_ref`,
+  `noetl.manifest`, or `noetl.manifest_part`. `noetl.projection` has no writer
+  (`src/handlers/ehdb_projection_mirror.rs`), and `noetl.outbox` retains internal drain endpoints
+  (`/api/internal/outbox/{claim,mark-published,mark-failed,pending-count}`, `src/main.rs`,
+  `src/services/internal.rs`) with no `INSERT INTO noetl.outbox` writer in noetl/server.
+- **Execution and runtime HTTP routes.** Core control-plane routes are `POST /api/execute`,
+  `POST /api/execute/batch`, `POST /api/events`, `POST /api/events/seq`, `POST /api/events/batch` (JSON
+  worker batches, plus an `application/vnd.apache.arrow.file` EHDB event-log import path that is off by
+  default and enabled only when `NOETL_EVENTS_ARROW_INGEST` is `enabled`, `true`, or `1`; a non-empty
+  import also needs `NOETL_EHDB_WORKER_QUERY_URL`, and without the flag the route answers HTTP 501,
+  `src/handlers/events_arrow.rs`),
+  `GET /api/commands/{event_id}`, `POST /api/commands/{event_id}/claim`, and
+  `/api/executions/{execution_id}/{status,cancel,cancellation-check,finalize}` (`src/main.rs`). Two
+  opt-in routes exist behind feature flags: `POST /api/executions/{execution_id}/advance`
+  (`NOETL_SERVER_ADVANCE_API`) and `GET /api/executions/{execution_id}/wait` (`NOETL_EXECUTION_WAIT`).
+  Worker-pool membership uses `POST /api/worker/pool/register`, `DELETE /api/worker/pool/deregister`,
+  `POST /api/worker/pool/heartbeat`, and `GET /api/worker/pools`, which persist through the PostgreSQL
+  `RuntimeService` into `noetl.runtime` and fail-soft mirror registrations into the separate D8 runtime
+  registry (`src/handlers/runtime.rs`, `src/services/runtime.rs`). Fleet topology uses
+  `/api/runtime/{topology,watch,register,deregister}`, which read and write that D8 registry in its own
+  `d8_runtime` dataset rather than `noetl.runtime` (`src/handlers/runtime_topology.rs`,
+  `src/runtime_registry.rs`). The D8 registry is off unless `NOETL_EHDB_EMBEDDED` is exactly `true`, and
+  it is also disabled when `NOETL_RUNTIME_REGISTRY` is `false`, `0`, or `off`. While it is off, the
+  topology routes answer HTTP 503 and pool registrations are not mirrored. The registry also stays off
+  if the `NOETL_EHDB_EMBEDDED_DIR` root (default `/data/ehdb-embedded`) does not already exist and its
+  parent is not a mount point, or if opening the substrate or store fails. An existing root is accepted
+  even when it is not itself a mount point (`src/runtime_registry.rs`, `src/handlers/ehdb_embedded.rs`).
+  None of the Python-era
+  frame endpoints (`POST /api/stages/{stage_id}/frames/claim`, `POST /api/frames/{frame_id}/heartbeat`,
+  `POST /api/frames/{frame_id}/commit`) exist.
+- **Liveness and recovery sweeps.** Instead of a frame-lease reaper scanning `noetl.frame`, the server
+  tracks live worker-pool registrations in `noetl.runtime`. An orchestrator reconciler always runs,
+  sleeping 8 seconds between passes, and re-drives cached executions. It stops re-driving an execution
+  after `NOETL_RECONCILE_MAX_NOOPS` no-progress passes (default 225), or after that many passes' worth of
+  wall-clock time (`cap × 8 s`, about 30 minutes) once at least 3 passes have run, until a later real
+  event resumes it; the execution stays non-terminal. `0` disables both
+  limits. These caps apply on the default path. When `NOETL_CHAIN_ADVANCE` is on and `NOETL_CHAIN_SOURCE`
+  (default `off`) selects a source, the chain decision replaces them, except that a failed chain read
+  falls back to the ordinary caps for that tick (`src/handlers/events.rs`,
+  `src/db/queries/event_chain.rs`). Two additional opt-in background
+  sweeps — the
+  orphan-command sweep (`NOETL_ORPHAN_SWEEP_ENABLED`, default off) and the systemic non-convergence sweep
+  (`NOETL_NONCONVERGENCE_SWEEP_ENABLED`, default off) — terminate stalled or dead-worker executions
+  append-only by recording `playbook.failed` (`src/main.rs`, `src/handlers/orphan_sweep.rs`,
+  `src/handlers/nonconvergence_sweep.rs`).
+
+### Command and event buses, worker runtime, and loops
+
+- **EHDB command and event buses.** NATS JetStream internal command and event transport was removed. On
+  the server, both `NOETL_COMMAND_BUS` (`src/command_bus.rs`, `src/handlers/execute.rs`) and
+  `NOETL_EVENT_BUS` (`src/event_bus.rs`) are required with no default, accept `ehdb` or transitional
+  `shadow`, and explicitly reject `nats`. Delivering commands under `NOETL_COMMAND_BUS=ehdb` also requires
+  `NOETL_COMMAND_BUS_WRITER_ADDRS` (without it, the server starts but logs warnings and does not deliver
+  commands). The same writer-address requirement applies under `shadow`, which also publishes to EHDB
+  (`src/state.rs`); under `shadow`, server notifications still publish to EHDB while logging a
+  NATS-removed error on the bus-publish path. Under either `ehdb` or `shadow`, if publish attempts keep
+  failing past a 500 ms request-path retry budget, the remaining retry moves to the background (10 s
+  total from the start) and the dispatch returns success; if that retry is exhausted, the server only
+  logs and counts it. Those budgets are checked between attempts: an in-flight connection or publish is
+  not cut off at 500 ms or 10 s, so a stalled attempt can hold the request longer, and a late
+  acknowledgement still counts as delivered. Under `ehdb`, the dispatch fails only if the request-path
+  retry itself ends after the 10 s window. A missing publisher only warns and still returns success
+  (`src/handlers/execute.rs`, `src/command_bus.rs`). Publishing events to
+  the EHDB event feed additionally requires `NOETL_EVENT_INGEST_PUBLISH_ONLY=true` (default `false`;
+  otherwise the server writes `noetl.event` directly and publishes nothing to the EHDB event feed, and
+  executions whose catalog path starts with `system/` are never published) plus `NOETL_EVENT_BUS_WRITER_ADDRS` (`src/event_bus.rs`,
+  `src/handlers/event_write.rs`, `src/config/app.rs`). With publish-only on and an event writer
+  configured, the server publishes non-system events and skips the `noetl.event` insert, so a running
+  event materializer is required to write those rows. If that publish fails, `ehdb` mode returns an error
+  to the caller, while `shadow` logs the failure and still succeeds; in both cases the `noetl.event`
+  insert is skipped, so a failed `shadow` publish leaves the event unwritten
+  (`src/handlers/event_write.rs`). On the worker in command-pull mode, `noetl-worker`
+  only runs with `NOETL_COMMAND_BUS=ehdb` (exiting with an error on `shadow`) and requires
+  `NOETL_COMMAND_BUS_CLAIM_ADDR`. It also refuses to start unless it can resolve a command pool from
+  `NOETL_FEED_FILTER_SUBJECT` (for example `noetl.commands.shared.>`); the fallback `NATS_SUBJECT`
+  default `noetl.commands` has no pool segment (`noetl/worker` `src/worker.rs`, `src/config.rs`,
+  `src/dispatch.rs`).
+- **Single worker runtime binary.** `noetl-worker` (`noetl/worker` `Cargo.toml`) is the single worker
+  runtime binary (the worker image also ships the `ehdb-selfcheck` diagnostic binary, `noetl/worker`
+  `Dockerfile`). `WORKER_MODE` defaults to `"command"` when unset; exact lowercase `"subscription"`
+  switches the binary to the continuous subscription runtime, while any other value falls back to the
+  command-pull worker pool (`noetl/worker` `src/main.rs`, `src/subscription.rs`). Because
+  `WORKER_MODE=subscription` returns before `Worker::new`, the background consumer loops (including the event
+  materializer, result materializer, projector, and state materializer) and `ArrowIpcSharedMemoryCache` are command-pull-mode
+  facilities (`noetl/worker` `src/main.rs`, `src/worker.rs`). The hosted EHDB command-bus coordinator
+  persists and resumes from its committed cursor on the writer volume (`noetl/worker` `src/command_bus.rs`,
+  `src/graceful.rs`).
+- **Event materializer loop.** Command-pull `noetl-worker` includes an opt-in event materializer loop
+  (`NOETL_MATERIALIZER_ENABLED`, default off) that writes `noetl.event` via
+  `POST /api/internal/events/project`. It is required for non-system events that are actually published:
+  `NOETL_EVENT_INGEST_PUBLISH_ONLY=true` publishes only when a usable EHDB event publisher exists and the
+  catalog path is not `system/*`; otherwise the server falls back to a synchronous `noetl.event` insert
+  (`src/handlers/event_write.rs`). When enabled, it requires `NOETL_INTERNAL_API_TOKEN`,
+  `NOETL_MATERIALIZER_SOURCE` (no default; the strict parser accepts `ehdb` or `nats`, though internal
+  NATS was removed so `ehdb` is the live setting), and — for `ehdb` — `NOETL_EVENT_BUS_CLAIM_ADDR`
+  (`noetl/worker` `src/materializer.rs`, `src/event_bus.rs`).
+- **Loops without stage/frame leases.** `sequential`, `parallel`, and `cursor` loops are orchestrated in
+  `orchestrate-core/src/orchestrator.rs` and driven through server-issued commands
+  (`src/handlers/execute.rs`) rather than `noetl.stage` / `noetl.frame` rows and `frame.dispatched` /
+  `frame.committed` frame-lease lifecycles. By default (`NOETL_ORCHESTRATE_PLUGIN_DRIVE=true`) the
+  server issues an `__orchestrate__` command to the `system` pool, where a worker runs the
+  `system/orchestrate` WASM plug-in for later transitions; in-process evaluation of those later
+  transitions happens only when that flag is `false` (`src/config/app.rs`, `src/handlers/events.rs`).
+  For a locally executed playbook, `POST /api/execute` builds the `start` step in the server. A `start`
+  loop in `parallel` mode dispatches every item there, while a `sequential` `start` loop (the default)
+  dispatches only iteration 0 and leaves later iterations to the drive. A `start` loop whose `in` does not
+  resolve to a JSON array is rejected (`src/handlers/execute.rs`). A deployment using the default drive therefore needs a worker whose
+  filter is `noetl.commands.system.>`.
+
+### Data plane: result externalization, `noetl://` URIs, and Arrow IPC cache
+
+- **Inline threshold and result API.** Workers inline serialized step results up to `100 KiB` by default
+  (`INLINE_CONTEXT_MAX_BYTES = 100 * 1024`, configurable via `NOETL_EVENT_RESULT_CONTEXT_MAX_BYTES`),
+  except `__orchestrate__` results, which always stay inline regardless of size (`noetl/worker`
+  `src/executor/command.rs`). For larger results the worker attempts `PUT /api/result/{execution_id}`.
+  If that succeeds, the event carries a `noetl://` reference, optionally plus a shared-memory hint.
+  That reference is backed by `noetl.result_store` only while `NOETL_RESULT_STORE_DUAL_WRITE` is on
+  (the default). With it `false`, the PUT mints the reference without storing the bytes, which then
+  resolve only if they were written to the result tier, for example by producer staging
+  (`NOETL_RESULT_PRODUCER_STAGE`, best-effort; `src/handlers/result_store.rs`, `noetl/worker`
+  `src/result_producer_stage.rs`). The server resolve route reads JSON tier objects only; tabular
+  results stored as Arrow objects are decoded by the worker only when `NOETL_RESULT_URI_RESOLVE` or
+  `NOETL_RESULT_MINT_AUTHORITATIVE` is enabled there (both default off) (`src/services/result_store.rs`,
+  `noetl/worker` `src/result_resolver.rs`). If the PUT fails but the shared-memory cache write succeeds, the event carries only the
+  shared-memory hint; no current Rust consumer reads that hint. If both fail, the event carries `{status}` only
+  (`noetl/worker` `src/executor/command.rs`). JSON durable references are fetched via `GET /api/result/resolve?ref={uri}`
+  (`src/handlers/result_store.rs`). When `NOETL_RESULT_URI_RESOLVE` or `NOETL_RESULT_MINT_AUTHORITATIVE`
+  is enabled on the worker (both default off), a downstream template that needs the result's bulk payload
+  reads canonical references from `/api/internal/objects/{*key}` first, falling back to
+  `/api/result/resolve`; otherwise that bulk fetch uses `/api/result/resolve`. Accesses that do not need
+  the bulk payload fetch neither (`noetl/worker` `src/result_resolver.rs`, `src/executor/command.rs`).
+- **`noetl://` resource locators.** The server accepts both legacy
+  `noetl://execution/<eid>/result/<name>/<id>` references and canonical `noetl://` locators parsed via
+  `noetl_locator::ResourceLocator` (`src/services/result_store.rs`).
+- **Result and object tiers.** `noetl.result_store` is authoritative by default; it becomes a transitional
+  dual-write fallback when `NOETL_RESULT_MINT_AUTHORITATIVE` is enabled on workers, and
+  `PUT /api/result/{execution_id}` skips its `noetl.result_store` insert when
+  `NOETL_RESULT_STORE_DUAL_WRITE=false` on the server (`src/handlers/result_store.rs`). Oversized command
+  contexts offloaded by `maybe_offload_command_context` (`src/handlers/execute.rs`) still insert into
+  `noetl.result_store` regardless of `NOETL_RESULT_STORE_DUAL_WRITE`. Large objects are served via
+  `/api/internal/objects/{*key}` (`src/main.rs`, `src/handlers/objects.rs`) using
+  `NOETL_OBJECT_STORE_BACKEND` (`postgres` default in `noetl.object_store`; GCS is selected only when both
+  `NOETL_OBJECT_STORE_BACKEND=gcs` and a non-empty `NOETL_OBJECT_STORE_GCS_BUCKET` are set, with all other
+  combinations resolving or falling back to Postgres, `src/services/object_backend.rs`). There are no S3,
+  Azure Blob, or SeaweedFS payload adapters in noetl/server.
+- **Arrow IPC shared-memory cache and result-tier encoding.** In command-pull mode (`Worker::new`, not
+  `WORKER_MODE=subscription`), `noetl-worker` initializes a best-effort `ArrowIpcSharedMemoryCache`
+  (`NOETL_IPC_CACHE_BUDGET_BYTES`, default 256 MiB / `256 * 1024 * 1024` bytes; `noetl/worker`
+  `src/worker.rs`, `noetl/cli` `arrow-cache/src/cache.rs`) for same-node caching
+  of over-budget results, encoding tabular payloads as Arrow IPC stream bytes (`noetl/tools`
+  `src/arrow_codec.rs`). Tabular result-tier objects are also written as Arrow IPC stream bytes (tagged
+  with media type `application/vnd.apache.arrow.feather` in `noetl/worker` `src/result_locator.rs`) by the
+  command-pull `result_materializer` loop — which runs in shadow mode
+  (`NOETL_RESULT_MATERIALIZER_ENABLED`), authoritative mode (`NOETL_RESULT_MINT_AUTHORITATIVE`), or
+  verify-and-repair DR mode (`NOETL_RESULT_TIER_DR`), and requires `NOETL_RESULT_MATERIALIZER_SOURCE` (no
+  default; `ehdb` is the live setting) plus `NOETL_EVENT_BUS_CLAIM_ADDR` for `ehdb` (`noetl/worker`
+  `src/result_materializer.rs`) — and by producer-side staging under `NOETL_RESULT_PRODUCER_STAGE`
+  (`noetl/worker` `src/result_producer_stage.rs`).
+
+### Projections, embedded EHDB tiers, sharding, and affinity
+
+- **No standalone `noetl-projector` deployable.** By default the server self-writes orchestrator snapshots
+  to `noetl.projection_snapshot`, gated by a minimum interval of `SNAPSHOT_INTERVAL_EVENTS = 500` applied
+  events alongside server ownership, present state, and a fresh `total == applied_count` check, so short
+  executions may never write a snapshot (`src/handlers/events.rs`, `src/services/orch_snapshot.rs`). For
+  off-server projection, command-pull `noetl-worker` includes an opt-in background projector loop
+  (`NOETL_PROJECTOR_ENABLED`, default off, pushing to `POST /api/internal/projection/advance`) that
+  requires `NOETL_INTERNAL_API_TOKEN` and `NOETL_EVENT_BUS_CLAIM_ADDR` (`noetl/worker` `src/projector.rs`),
+  paired with server `NOETL_PROJECTOR_OWNS_SNAPSHOT` (default off; `src/config/app.rs`) and server
+  event-feed publishing (`NOETL_EVENT_INGEST_PUBLISH_ONLY=true` and `NOETL_EVENT_BUS_WRITER_ADDRS`).
+  Because `projection/advance` rebuilds state from `noetl.event` (`src/handlers/events.rs`), publish-only
+  also needs the event materializer (`NOETL_MATERIALIZER_ENABLED` and `NOETL_MATERIALIZER_SOURCE=ehdb`)
+  to write published events into `noetl.event`. By default the materializer and projector use distinct
+  EHDB consumer groups with no shared watermark, so the projector can rebuild and acknowledge a prefix
+  that is not yet materialized. `NOETL_MATERIALIZER_CONSUMER` can override the materializer group, and
+  the projector rejects a collision only with the default materializer group name, so the effective
+  group names must still differ. `NOETL_PROJECTOR_GROUP` sets the projector group (default
+  `noetl_projector`) (`noetl/worker` `src/projector.rs`, `src/materializer.rs`).
+- **Embedded EHDB tiers.** `noetl-worker` embeds `ehdb-reference` (pinned to EHDB Git tag `v0.15.1`,
+  `noetl/worker` `Cargo.toml`) with per-tier `off` / `shadow` / `primary` selection across `PlatformTier`
+  (`EventLog`, `Projection`, `Kv`, `Object`, `Vector`; `noetl/worker` `src/ehdb/backends.rs`). The durable
+  tier service defines `StoreTier` (`EventLog`, `Projection`, `Catalog`, `Kv`, `Object`; `noetl/worker`
+  `src/ehdb/store_tier.rs`), with `SERVE_WIRED_TIERS = &["eventlog", "projection"]` (`noetl/worker`
+  `src/ehdb/primary_serve.rs`). `primary` on `kv`, `object`, and `vector` does not change what callers
+  receive; for the wired tiers, serving from EHDB also needs a reachable durable service and parity,
+  otherwise the incumbent answers. Server projection reads are selected independently by
+  `NOETL_EHDB_PROJECTION_READ_SOURCE` (`postgres` default reading `noetl.projection_snapshot`, or
+  `verify`, `tier`, `wal`; `src/handlers/ehdb_projection_read.rs`).
+- **Worker EHDB event-log backend.** `NOETL_EHDB_EVENTLOG_BACKEND` defaults to `local_reference`
+  (pod-local JSONL). Selecting `durable_segment` switches the worker EHDB event-log tier to segmented,
+  CRC-framed, `fsync`'d files — provided `NOETL_EHDB_ENABLED` is truthy, the event-log tier mode is
+  non-`off`, and the local-reference contract (including `NOETL_EHDB_LOCAL_REFERENCE_LOG`) is valid
+  (`noetl/worker` `src/ehdb/eventlog.rs`, `src/ehdb/contract.rs`, `src/ehdb/eventlog_backend.rs`). Its
+  replication directory (`NOETL_EHDB_EVENTLOG_SHARED_DIR`) defaults to `<durable-base>/shared`, so
+  cross-replica replication requires pointing that path at a shared mount or PVC.
+- **Sharding and affinity.** Executions hash via xxHash64 into `PARTITION_COUNT = 4096` partitions and map
+  to `partition % NOETL_SHARD_COUNT` (default `1`; `src/sharding.rs`). Server startup refuses
+  `NOETL_SHARD_COUNT = 0` (`ZeroShardCount`), any count that does not divide `4096`
+  (`IncompatibleShardCount`), and `NOETL_SHARD_INDEX >= NOETL_SHARD_COUNT` (`IndexOutOfRange`,
+  `src/sharding.rs`). Server `NOETL_EXECUTION_AFFINITY` is opt-in (default off, and active only when
+  `NOETL_SHARD_COUNT > 1` and `NOETL_PEER_URL_TEMPLATE` is set; `src/affinity.rs`); worker
+  `AffinityConfig` is runtime-inert (`noetl/worker` `src/sharding.rs`), and
+  `NOETL_SHARD_INDEX` / `NOETL_SHARD_COUNT` affect worker EHDB event-log shard ownership only when
+  `NOETL_EHDB_EVENTLOG_BACKEND=durable_segment` (`noetl/worker` `src/ehdb/eventlog_backend.rs`).
+
+### Comparison with the Python-era specification below
+
+| Python-era specification below | Rust platform |
+| --- | --- |
+| `noetl.stage` / `noetl.frame` tables, frame-lease API (`/api/stages/{stage_id}/frames/claim`, `/api/frames/{frame_id}/{heartbeat,commit}`), frame reaper | Tables remain unused in `schema_ddl.sql`; no frame endpoints exist. Execution uses `noetl.event` (with `noetl.command` as a fallback lookup), server-issued commands, `noetl.runtime` liveness, and opt-in orphan / non-convergence sweeps. |
+| NATS JetStream command/event streams and same-transaction `noetl.outbox` mirroring | Server requires `NOETL_COMMAND_BUS` and `NOETL_EVENT_BUS` (`ehdb` or transitional `shadow`; `nats` rejected; event publishing also requires `NOETL_EVENT_INGEST_PUBLISH_ONLY=true` and `NOETL_EVENT_BUS_WRITER_ADDRS`); command-mode worker requires `NOETL_COMMAND_BUS=ehdb`. `noetl.outbox` has no server writer. |
+| Standalone `noetl-projector` StatefulSet with NATS durable consumer shards | Single `noetl-worker` runtime binary. Server self-writes `noetl.projection_snapshot` when gated checks pass (500-event minimum interval); opt-in command-mode projector loop (`NOETL_PROJECTOR_ENABLED`) drains the EHDB event bus. |
+| Python `TempStore` (256 KB inline cap), multi-cloud `PayloadStore` (S3/GCS/Azure/SeaweedFS), and Tier 1.5 Arrow IPC | `100 KiB` default inline cap (`__orchestrate__` always inline), `PUT /api/result/{execution_id}`, `noetl://` URIs, `/api/internal/objects/{*key}` (`postgres` default; GCS requires both `NOETL_OBJECT_STORE_BACKEND=gcs` and `NOETL_OBJECT_STORE_GCS_BUCKET`), and command-mode `ArrowIpcSharedMemoryCache` (default 256 MiB). |
+| `EventStorePort` / `ProjectionStorePort` Python protocols, YAML runtime config schema, KEDA autoscaler | Environment-variable configuration on `noetl-server` and `noetl-worker`, embedded `ehdb-reference` (Git tag `v0.15.1`) tiers, and 4,096-partition xxHash64 sharding (server startup rejects `NOETL_SHARD_COUNT` not dividing 4,096; the worker does not enforce that divisibility). KEDA can still scale workers from EHDB lag metrics, which are exposed only when their listeners are bound: `ehdb_feed_shard_lag` on `NOETL_COMMAND_BUS_METRICS_BIND`, and `ehdb_events_group_lag` on the separate `NOETL_EVENT_BUS_METRICS_BIND`. |
+
+## Python-era distributed runtime
+
+Every section from here to the end of the page is the original specification, written for the
+Python-era platform, which was removed in noetl/noetl `25bef859` (2026-08-30).
+
 # NoETL Distributed Runtime + Event-Sourced Shared Memory Spec
 
 :::caution[Status content describes the Python platform]
