@@ -4,6 +4,201 @@ title: NoETL Distributed Processing Enhancement Plan
 description: Phased plan for correctness, storage, fan-out, communication, and observability improvements to NoETL's distributed server-worker architecture
 ---
 
+:::caution[Python-era enhancement plan]
+The sections from [Python-era distributed processing plan](#python-era-distributed-processing-plan) to the end of the
+page are a phased enhancement plan written for the Python-era platform, which noetl/noetl removed in
+`25bef859` (2026-08-30). Several of its items, such as the NATS KV loop state, the
+`trg_execution_state_upsert` trigger, the plan's NATS worker-to-server event transport, and the S3-compatible and PVC
+result storage tiers, do not exist on the Rust platform. [Distributed processing plan on the Rust
+platform](#distributed-processing-plan-on-the-rust-platform) describes what the current platform does for
+each phase of the plan.
+:::
+
+## Distributed processing plan on the Rust platform
+
+Checked on 2026-12-27 against noetl/server v4.11.7 (`687e771e`), noetl/worker v7.1.1 (`a46e2fe8`),
+noetl/tools v6.6.0 (`293bdd18`), and noetl/cli v9.27.0 (`beb1a9f5`). File paths below are in
+noetl/server unless another repository is named. For details, see
+[NoETL Distributed Runtime + Event-Sourced Shared Memory Spec](./noetl_distributed_runtime_spec.md),
+[Distributed Fan-Out Mode Spec](./distributed_fanout_mode_spec.md),
+[NoETL Async Sharded Architecture](./noetl_async_sharded_architecture.md),
+[NoETL Data Plane Architecture](./noetl_data_plane_architecture.md), and
+[Storage and Streaming Alignment with RisingWave](./noetl_storage_and_streaming_alignment.md).
+
+The Rust platform keeps the plan's core ideas that routing decisions are made by the orchestrator
+(`orchestrate-core`) and that PostgreSQL `noetl.event` is the authoritative execution event store, while
+other invariants listed below changed, as the phase sections describe. Workers
+do not coordinate workflow routing with each other, although workers claim commands through the EHDB
+command-bus coordinator, which a worker process can host (noetl/worker `src/command_bus.rs`). The server plans and dispatches the `start` step itself
+(`src/handlers/execute.rs`). For later triggers, by default (`NOETL_ORCHESTRATE_PLUGIN_DRIVE`, default
+`true`), the server does not evaluate the orchestrator itself: it issues a `system/orchestrate` command
+(`__orchestrate__`) to the system worker pool, and applies the commands and events that the worker
+returns (`src/config/app.rs`, `src/handlers/events.rs`). With
+`NOETL_ORCHESTRATE_PLUGIN_DRIVE=false`, the server evaluates the orchestrator in process.
+It reaches those goals differently from the plan below. NATS is no longer the server's internal command or event transport or a
+loop-state cache, the execution-state trigger is gone, and there is no separate fan-out profile, S3 or
+PVC result tier, or partial-result streaming.
+
+### Phase 0: correctness
+
+- **Command dispatch (P0.1).** The DDL has no `uidx_event_command_issued_command_id` unique index
+  (`db/ddl/postgres/schema_ddl.sql`). Instead, within one server process, a per-execution in-process
+  lock serializes orchestration for one execution, so concurrent completion triggers for the same
+  execution that reach that process do not advance its cached state at the same time, and an
+  `orchestrate_in_flight` guard stops a second `system/orchestrate` drive from being issued while one
+  is outstanding, until the guard expires after `IN_FLIGHT_STALE_AFTER` (40 seconds), after which a new
+  drive may be issued (`src/handlers/events.rs`, `src/state.rs`). These are process-local guards; server
+  replicas coordinate an execution only when execution affinity is active (see Sharding below). Each workflow step command's
+  `command.issued` event records a string `meta.command_id` of
+  `<execution_id>:<step>:<event_id>`, or `<execution_id>:<step>:<event_id>:i<index>` for a loop
+  iteration; the `noetl.command` row itself gets a separate snowflake `command_id`
+  (`src/handlers/execute.rs`). Claiming is guarded separately: `POST /api/commands/{event_id}/claim`
+  takes `pg_try_advisory_xact_lock` on the command id and rejects a claim by a different worker when a
+  `command.claimed` event already exists (`src/handlers/events.rs`).
+- **Loop completion (P0.2).** The runtime does not emit `loop.done` events, and the DDL has no
+  `uidx_event_loop_done_loop_id` index. A sequential or parallel loop step records
+  `iterations_expected` on its `step.enter` and completes once that many distinct iteration
+  `command_id`s have completed; repeated completions of the same `command_id` are ignored
+  (`orchestrate-core/src/state.rs`). When the completed loop step's `next` arcs are evaluated,
+  `event.name` is `loop.done` (`orchestrate-core/src/orchestrator.rs`).
+- **Loop state (P0.3).** There is no `loop.started` event and no NATS KV loop cache. Loop progress
+  lives in the orchestrator's `WorkflowState`. In the default configuration (`NOETL_STATE_BUILDER=server`,
+  `NOETL_STATE_BUILD_MODE=event_scan`), the server caches that state in memory per execution and
+  rebuilds it from `noetl.event`, starting from the latest `noetl.projection_snapshot` row when one
+  exists (`src/handlers/events.rs`, `src/services/orch_snapshot.rs`, `src/config/app.rs`). By default the server writes
+  that snapshot itself, subject to a minimum interval of `SNAPSHOT_INTERVAL_EVENTS = 500` and other
+  gate checks. A background reconcile poller periodically re-drives cached executions that stalled
+  (`src/main.rs`). The loop collection is not copied to object storage; it is re-evaluated from
+  `loop.in`.
+- **Stale claims (P0.4).** The Rust worker sends no per-command `command.heartbeat` events; it sends
+  pool heartbeats to `POST /api/worker/pool/heartbeat` every `WORKER_HEARTBEAT_INTERVAL` seconds
+  (default 15), carrying only its name (noetl/worker `src/worker.rs`, `src/client/control_plane.rs`,
+  `src/config.rs`). Nothing re-enqueues a stale claimed command. The orphan-command sweep, off by
+  default (`NOETL_ORPHAN_SWEEP_ENABLED`), ends a running execution with `playbook.failed` when its
+  latest outstanding `command.claimed` belongs to a worker with no `noetl.runtime` heartbeat within
+  `orphan_worker_ttl_secs` (default 90) and the claim is older than `orphan_sweep_grace_secs`
+  (default 180). It deliberately fails rather than re-queues, to avoid repeating side effects
+  (`src/handlers/orphan_sweep.rs`, `src/config/app.rs`). The non-convergence sweep
+  (`NOETL_NONCONVERGENCE_SWEEP_ENABLED`, default off) also ends stalled executions with
+  `playbook.failed` (`src/handlers/nonconvergence_sweep.rs`).
+
+### Phase 1: schema
+
+- **Indexes (P1.1).** The DDL defines none of `idx_event_loop_id_type`,
+  `uidx_event_loop_done_loop_id`, or `uidx_event_command_issued_command_id`
+  (`db/ddl/postgres/schema_ddl.sql`). Loop counting happens in orchestrator state, not in SQL.
+- **Execution-state trigger (P1.2).** As the warning in the original text notes, the schema drops
+  `trg_event_to_execution` and `noetl.trg_execution_state_upsert()`
+  (`db/ddl/postgres/schema_ddl.sql`). `noetl.execution.state` is not maintained with
+  `loop` or `fanout` progress.
+- **`result_ref.store_tier` (P1.3).** The check constraint allows `memory`, `kv`, `disk`,
+  `object`, `s3`, `gcs`, `db`, `duckdb`, and `eventlog`, with no `pvc`
+  (`db/ddl/postgres/schema_ddl.sql`). No Rust server code reads or writes `noetl.result_ref`.
+
+### Phase 2: storage
+
+- **Result externalization.** The worker keeps a scrubbed step result inline when its serialized context
+  is within `NOETL_EVENT_RESULT_CONTEXT_MAX_BYTES` (default 100 KiB); `__orchestrate__` drive
+  results always stay inline. Larger results go to `PUT /api/result/{execution_id}`, and the event
+  carries a `noetl://` reference when that upload succeeds (noetl/worker `src/executor/command.rs`,
+  `src/handlers/result_store.rs`). If the upload fails, the worker falls back to a same-node
+  shared-memory hint, or to a status-only result if that also fails. By default the handler also inserts a `noetl.result_store` row
+  (`NOETL_RESULT_STORE_DUAL_WRITE`, default `true`; `src/config/app.rs`).
+- **Object tier.** `PUT`/`GET /api/internal/objects/{*key}` is backed by
+  `NOETL_OBJECT_STORE_BACKEND=postgres` (default, `noetl.object_store`) or `gcs`, which needs
+  `NOETL_OBJECT_STORE_GCS_BUCKET` and otherwise falls back to Postgres with a warning
+  (`src/services/object_backend.rs`). S3 is not a server object-store backend.
+- **S3-compatible store and PVC tiers (P2.1–P2.3).** There is no S3-compatible or PVC result tier
+  configured by `NOETL_S3_*`, `NOETL_DEFAULT_STORE_TIER`, or `NOETL_PVC_MOUNT_PATH`. For
+  over-budget results the worker also makes a best-effort write to a same-node Arrow IPC shared-memory
+  cache (noetl/worker `src/executor/command.rs`).
+
+### Phase 3: distributed fan-out
+
+There is no `loop_mode: fanout`. A step's `loop:` uses `loop.spec.mode`: `sequential`
+(default) dispatches the next iteration when the previous one completes, `parallel` dispatches every
+item at once, and `cursor` alternates claim commands with body commands. Each iteration is an
+ordinary command. By default it is published to the execution's worker pool, where workers claim commands
+as competing consumers, so parallel iterations can run on different workers (noetl/worker
+`src/command_bus.rs`).
+Each worker runs at most `WORKER_MAX_CONCURRENT` commands at once (default 4, noetl/worker
+`src/config.rs`). `loop.spec.max_in_flight` is parsed but does not bound fan-out
+(`orchestrate-core/src/parse.rs`).
+
+In current noetl/server, a `mode: cursor` loop on the `start` step is planned before anything
+is written and dispatches the frame-0 claim, and an empty sequential or parallel loop on `start`
+writes `step.enter` and `step.exit` together (`src/handlers/execute.rs`).
+
+The current runtime does not emit `loop.fanout.*`, `loop.shard.*`, or `loop.fanin.completed`
+events, although the replay projection still recognizes `loop.shard.done`, `loop.shard.failed`,
+`loop.done`, and `loop.fanin.completed` if they appear in a log (`src/services/replay.rs`). There
+are no `fanin.*` variables and no per-shard retry (`fanout.max_shard_retries`). By default, a tool
+that returns an error or timeout status still ends its command with `command.completed`, so the loop
+counts that iteration as done; with `NOETL_EXECUTION_FAIL_ON_STEP_ERROR` set (off by default),
+such a result becomes `command.failed`, unless an explicit `case` exited the step (noetl/worker `src/executor/command.rs`). A tool call that
+fails outright in the worker, and a terminal pre-dispatch failure, are reported as `command.failed`; a
+transient pre-dispatch failure with attempts remaining emits no terminal event (noetl/worker
+`src/executor/command.rs`). A `command.failed`
+event marks the loop step failed, and on a `command.failed` trigger the orchestrator issues no
+commands and ends the execution with `playbook.failed` if no step is still running
+(`orchestrate-core/src/state.rs`, `orchestrate-core/src/orchestrator.rs`). See
+[Distributed Fan-Out Mode Spec](./distributed_fanout_mode_spec.md) for loop modes, iteration commands,
+and fan-in. That page predates the current `start`-loop behavior, so for loops on the `start` step,
+follow the paragraph above.
+
+### Phase 4: communication
+
+- **Event transport (P4.1).** Workers report events to the server over HTTP with `POST /api/events`.
+  With `NOETL_WORKER_FUSE_LIFECYCLE` set (off by default), an eligible successful single-tool command
+  sends its `call.done` and `command.completed` together in one `POST /api/events/seq` request
+  (noetl/worker `src/client/control_plane.rs`, `src/executor/command.rs`; noetl/server `src/main.rs`). There is no
+  `NOETL_EVENT_TRANSPORT` and no NATS worker-event stream. Commands travel on the EHDB command bus:
+  the server requires `NOETL_COMMAND_BUS` and `NOETL_EVENT_BUS` with no default, accepts
+  `ehdb` or transitional `shadow`, and rejects `nats` (`src/command_bus.rs`,
+  `src/event_bus.rs`). A command-mode worker requires `NOETL_COMMAND_BUS=ehdb` and
+  `NOETL_COMMAND_BUS_CLAIM_ADDR` (noetl/worker `src/worker.rs`). A worker takes a command from the EHDB coordinator, and the
+  authoritative claim on the server stays on HTTP (`POST /api/commands/{event_id}/claim`).
+- **Capacity and targeted dispatch (P4.2–P4.3).** The worker heartbeat sends only the worker name, so it
+  reports no available slots. `noetl.runtime` has a `capacity` column
+  (`db/ddl/postgres/schema_ddl.sql`), but there is no server-side routing based on advertised worker
+  capacity and no per-worker command subject. Distribution is by competing consumers on the pool, and
+  each worker claims another command only when it has a free `WORKER_MAX_CONCURRENT` slot
+  (noetl/worker `src/worker.rs`).
+
+### Phase 5: observability and streaming
+
+- **Status API (P5.1).** `GET /api/executions/{execution_id}` and
+  `GET /api/executions/{execution_id}/status` derive their answers from `noetl.event`, not from a
+  projection row; the status endpoint also counts non-terminal `noetl.command` rows before it infers
+  `COMPLETED` when there is no terminal event. The status response has `status`, `current_step`, `is_cancelled`, and a
+  `progress` object with step counts, and no `loop_progress` (`src/services/execution.rs`).
+  `noetl status` reads the status endpoint (noetl/cli `src/lib.rs`). With
+  `NOETL_EXECUTION_WAIT` on, `GET /api/executions/{execution_id}/wait` long-polls the same status
+  (`src/main.rs`, `src/handlers/executions.rs`).
+- **Partial results (P5.2).** There is no `call.partial` event type in the server, worker, tools, or
+  CLI. Incremental work uses `loop.spec.mode: cursor`, the `subscription` tool, or
+  `WORKER_MODE=subscription` listeners instead.
+
+### Sharding
+
+The server maps an `execution_id` to one of 4,096 xxHash64 partitions and then to
+`partition % NOETL_SHARD_COUNT` (`NOETL_SHARD_COUNT` defaults to 1). Server startup refuses a
+`NOETL_SHARD_COUNT` that does not divide 4,096 (`src/sharding.rs`), and current noetl/worker
+also refuses such a count at startup (noetl/worker `src/main.rs`,
+`src/sharding.rs`). Server execution affinity is opt-in (`NOETL_EXECUTION_AFFINITY`) and active
+only with `NOETL_SHARD_COUNT > 1` and `NOETL_PEER_URL_TEMPLATE` (`src/state.rs`). On the
+worker, `AffinityConfig` is runtime-inert, and `NOETL_SHARD_INDEX`/`NOETL_SHARD_COUNT` apply
+to worker EHDB event-log shard ownership only when `NOETL_EHDB_EVENTLOG_BACKEND=durable_segment` is
+selected (default `local_reference`; noetl/worker `src/ehdb/eventlog_backend.rs`). The worker
+embeds `ehdb-reference` v0.15.1 (noetl/worker `Cargo.toml`). All iteration commands of one
+execution belong to that execution, so sharding does not split a loop across shards.
+
+
+## Python-era distributed processing plan
+
+Every section from here to the end of the page is the original enhancement plan, written for the
+Python-era platform, which was removed in noetl/noetl `25bef859` (2026-08-30).
+
 # NoETL Distributed Processing Enhancement Plan
 
 :::warning[Partially superseded]
