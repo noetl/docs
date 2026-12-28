@@ -50,4 +50,12 @@ scheduled playbook for a feed.
 | `name`, `data`, `encoding`, `description` | object store |
 | `stream`, `subject`, `headers`, `seq`, `last`, `consumer`, `batch`, `timeout_ms`, `ack` | JetStream |
 
-The object store operations still work in this version. There is no `s3` tool kind.
+The NATS JetStream object store operations above still work in this version. There is
+no `s3` tool kind; for GCS or S3-compatible object storage in the local CLI runtime
+(`noetl run ... -r local`), see [Object Store tool (local CLI)](/docs/reference/tools/object_store)
+(`kind: object_store`, `provider: gcs | s3`).
+
+## See also
+
+- [Object Store tool (local CLI)](/docs/reference/tools/object_store)
+- [Tools overview](/docs/reference/tools/)

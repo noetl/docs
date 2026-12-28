@@ -7,7 +7,7 @@ checked (noetl/server v3.165.5, worker v6.19.2, tools v4.7.3). What differs:
 
 - `set_ctx` / `set_iter` do not exist; a policy rule writes values with `then.set`, and a step with `set:` (`tools/src/tools/task_sequence.rs`, `orchestrate-core/src/state.rs`).
 - There is no step-level `sink:` or `save:` key; write results with a tool (for example a `postgres` item in a tool list).
-- Server v4.0.0 rejects `kind: gcs`. It is not one of the "normal tools" for persisting data. There is no direct replacement. See the [GCS tool page](/docs/reference/tools/gcs).
+- Server v4.0.0 rejects `kind: gcs`. It is not one of the "normal tools" for persisting data on server/worker, and there is no direct server replacement. See the [GCS tool page](/docs/reference/tools/gcs). For local CLI runs (`noetl run ... -r local`), use the local-CLI-only [Object Store tool](/docs/reference/tools/object_store) (`kind: object_store`, `provider: gcs | s3`).
 
 For what runs today, use the [DSL overview](/docs/reference/dsl/), the
 [Generated DSL reference](/docs/reference/dsl/generated/) and

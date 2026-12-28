@@ -66,6 +66,39 @@ When the server flag is off, registration and `/api/dsl/validate` fail with:
 step '<name>' uses tool kind '<kind>', which is recognised but disabled on this server; <FLAG>=true enables it
 ```
 
+## Local-only kinds
+
+The local CLI runtime (`noetl/cli` `v9.28.0`, `noetl-tools` `6.7.0`) supports four
+CLI-only tool kinds that `noetl/server` does not admit (the worker registers
+`provider`, but it is unreachable through server admission; `object_store`, `auth`, and
+`sink` are not registered on the worker):
+
+| Kind | Local CLI (`-r local`) | Server / Worker | Page |
+|---|---|---|---|
+| `object_store` | yes (GCS and S3-compatible stores) | rejected by server; not registered on worker | [object_store (local CLI)](/docs/reference/tools/object_store) |
+| `provider` | yes | rejected by server (registered on worker, unreachable) | — |
+| `auth` | yes | rejected by server; not registered on worker | — |
+| `sink` | yes | rejected by server; not registered on worker | — |
+
+Key CLI behaviors for local-only kinds:
+
+- **Run locally:** execute playbooks with `noetl run playbook.yaml -r local`.
+- **Validate locally:** run `noetl dsl validate playbook.yaml --runtime local --strict`
+  to validate literal `object_store` tool keys, `auth:` fields, and
+  provider/operation compatibility (those checks fail even without `--strict`, while
+  `--strict` also refuses dialect warnings; templated values are checked at run time).
+  `noetl dsl validate --runtime distributed` reports local-only kinds as errors.
+- **Local emulators:** set `STORAGE_EMULATOR_HOST` (for example
+  `STORAGE_EMULATOR_HOST=127.0.0.1:4443` with `fake-gcs-server -scheme http`) to run
+  GCS `object_store` steps anonymously without looking up alias credentials (templated
+  `{{ keychain.* }}` references must still resolve), or point S3 steps at a local
+  `http://` endpoint such as MinIO or RustFS (set `NO_PROXY=127.0.0.1,localhost` if
+  `HTTP_PROXY` is configured).
+- **Templated per-tenant `auth:` (`keychain_refs`):** `noetl/cli` `v9.28.0` scans
+  local-only steps into a `keychain_refs` side table so `{{ keychain.<alias>.* }}`
+  templates inside `auth:` or other fields resolve before step execution, in both
+  single tools and tool lists.
+
 ## Retired in server v4.0.0
 
 Server v4.0.0 rejects these kinds at registration, `/api/dsl/validate`, and
@@ -80,7 +113,7 @@ are the exact strings from `ToolKind::retirement()`.
 | `secrets` | use a `keychain:` entry | [secrets](/docs/reference/tools/secrets) |
 | `snowflake_transfer` | use `kind: transfer` | [snowflake_transfer](/docs/reference/playbook/tools/snowflake_transfer_quickstart) |
 | `gateway` | use `kind: http` | [gateway](/docs/reference/tools/gateway) |
-| `gcs` | no worker implements it; no direct replacement | [gcs](/docs/reference/tools/gcs) |
+| `gcs` | no worker implements it; no direct replacement | [gcs](/docs/reference/tools/gcs) (local CLI: [object_store](/docs/reference/tools/object_store)) |
 
 The admission error is:
 

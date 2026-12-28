@@ -27,7 +27,10 @@ Complete integration playbooks are available in the repository:
 - **Google Cloud Storage**: server v4.0.0 rejects `kind: gcs`. The hint is
   "no worker implements it; no direct replacement". See the
   [GCS tool page](/docs/reference/tools/gcs). Reading a script from `gs://` is
-  `source.type: gcs` on `kind: python`, which is not the retired kind.
+  `source.type: gcs` on `kind: python`, which is not the retired kind. For local
+  CLI runs (`noetl run ... -r local`), see the local-CLI-only
+  [Object Store tool](/docs/reference/tools/object_store) (`kind: object_store`,
+  `provider: gcs | s3`).
 
 ### Quantum Workloads
 - **Quantum Networking Runner**: Bell-state workflow via NVIDIA simulator mode or IBM Runtime API mode

@@ -39,6 +39,16 @@ These are different mechanisms, not a replacement for the kind:
   `kind: gcs`.
 - Calling the GCS JSON API is `kind: http`.
 
+## Local CLI runtime alternative
+
+For playbooks executed locally with `noetl run ... -r local` (`noetl/cli` `v9.28.0` /
+`noetl-tools` `6.7.0`), use [`kind: object_store`](/docs/reference/tools/object_store)
+with `provider: gcs`. It supports native GCS bucket and object operations,
+`STORAGE_EMULATOR_HOST`, and templated per-tenant `auth:`, but it is
+**local-CLI-only** — `noetl/server` still rejects both `kind: gcs` and
+`kind: object_store`.
+
 ## See also
 
+- [Object Store tool (local CLI)](/docs/reference/tools/object_store)
 - [Tools overview](/docs/reference/tools/)
