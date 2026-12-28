@@ -149,6 +149,7 @@ const sidebars: SidebarsConfig = {
             'reference/tools/agent',
             'reference/tools/subscription',
             'reference/tools/subprocess_environment',
+            'reference/tools/object_store',
             {
               type: 'category',
               label: 'Retired kinds',

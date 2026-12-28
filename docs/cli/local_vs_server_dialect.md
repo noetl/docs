@@ -13,13 +13,25 @@ The same YAML file can be run two ways:
 - **on a server**, by registering it and running it with `-r distributed`, where server
   v3.165.5 checks and plans it and workers run each tool (noetl-tools 4.7.x).
 
-The two runtimes read the playbook differently. This page lists the differences as they
-stand today. Whether they should be unified, and in which direction, has not been decided.
+The two runtimes read the playbook differently. This page lists the differences as of
+those versions. Whether they should be unified, and in which direction, has not been decided.
 This page describes the current behaviour only; it does not recommend either dialect.
 
 Every row was checked against the code at those versions. The local rows were also checked
 by running small playbooks with a locally built `noetl` 6.4.5. The server rows were checked
 with the server's validator (`POST /api/dsl/validate`).
+
+:::info[Later CLI releases (through v9.28.0)]
+The tables below are the historical `cli v6.4.5` vs `server v3.165.5` snapshot. The 9.x
+CLI releases expanded local execution to support `postgres` (`v9.3.0`), `subscription`
+(`v9.15.0`; Pub/Sub `publish`/`extend` `v9.21.0`), `wasm` (`v9.21.0`), `python`
+(`v9.25.0`), `loop:` (sequential; `cursor` is refused), `set:`, single-tool
+`workbook`, tool lists (`spec.policy` is refused at load), `keychain:`, MiniJinja
+expressions, and the local-CLI-only
+[`kind: object_store`](/docs/reference/tools/object_store) tool (`v9.28.0`). See
+[Local-only kinds](/docs/reference/tools/#local-only-kinds) for current `v9.28.0`
+CLI-only kinds.
+:::
 
 ## Structure
 

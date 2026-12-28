@@ -200,10 +200,13 @@ The local runtime supports the following tool kinds (cli v6.4.5):
 Any other kind makes the whole playbook fail at load. See
 [Unsupported Tool Handling](#limitations).
 
-From cli v9.21.0 the local runtime also runs `kind: wasm` steps
-([Local `kind: wasm`](/docs/cli/wasm)) and `kind: subscription` steps (`poll`, `ack`, `nack` and
-`term`, plus Pub/Sub `publish` and `extend` since v9.21.0; see the
-[Subscription tool](/docs/reference/tools/subscription)).
+The 9.x releases expanded local support with `postgres` (v9.3.0), `subscription`
+(v9.15.0; Pub/Sub `publish` and `extend` in v9.21.0; see the
+[Subscription tool](/docs/reference/tools/subscription)), `wasm` (v9.21.0; see
+[Local `kind: wasm`](/docs/cli/wasm)), `python` (v9.25.0), single-tool `workbook`,
+tool lists, `keychain:`, and from cli v9.28.0 the local-CLI-only `kind: object_store`
+tool for GCS and S3-compatible stores (see the
+[Object Store tool](/docs/reference/tools/object_store)).
 
 ### Shell Commands
 
@@ -1050,8 +1053,8 @@ workflow:
 | Scalability | Single machine | Distributed execution |
 | Event Log | No persistence | Full event tracking |
 | Observability | Stdout only | ClickHouse, metrics, traces |
-| Authentication | Local credential store: `NOETL_CREDENTIAL_<ALIAS>` or `noetl credential set` (for `http` and `agent` steps) | Server credential store and keychain |
-| Tool Support | shell, http, playbook, duckdb, auth, sink, rhai, provider, agent, mcp, noop | The server's tool kinds (postgres, python, workbook, …); `provider` is local-only |
+| Authentication | Local credential store (`NOETL_CREDENTIAL_<ALIAS>` or `noetl credential set`) and root `keychain:` (including `http`, `agent`, and `object_store` steps in v9.28.0) | Server credential store and keychain |
+| Tool Support | shell, http, playbook, duckdb, auth, sink, rhai, provider, agent, mcp, noop, plus postgres (v9.3.0), subscription (v9.15.0; publish/extend v9.21.0), wasm (v9.21.0), python (v9.25.0), single-tool workbook, and object_store (v9.28.0) | The server's tool kinds (postgres, python, workbook, …); `provider`, `auth`, `sink`, and `object_store` are not admitted by the server |
 | Resumability | No | Yes (event-driven) |
 
 **When to use local execution**:
@@ -1122,7 +1125,16 @@ noetl run automation/tasks.yaml \
 
 ## Limitations
 
-Current local execution does NOT support:
+:::info[CLI version note]
+Items 1–6 and 8 below reflect the CLI 6.x baseline. By `noetl/cli` `v9.28.0`, the local
+runtime supports `postgres`, `python`, `loop:` (sequential; `cursor` is refused), `set:`,
+single-tool `workbook`, tool lists (`spec.policy` is refused at load rather than
+ignored), `keychain:`, `wasm`, `subscription`, and local-CLI-only
+[`object_store`](/docs/reference/tools/object_store). Server-only kinds such as
+`snowflake`, `transfer`, `container`, and `nats` remain refused at load.
+:::
+
+Current local execution (CLI 6.x baseline) does NOT support:
 
 1. **Database Tools**: postgres, snowflake and other server-side database tools (`duckdb` is supported)
 2. **Python Tool**: Execution of embedded Python code
@@ -1140,7 +1152,9 @@ Current local execution does NOT support:
 
 **Unsupported Tool Handling** (CLI 6.0.0 and later): a playbook that uses any
 tool kind the local runtime cannot execute is refused **at load**, before any
-step runs.
+step runs. The example below is CLI 6.x output: by `v9.28.0` the local runtime
+runs `postgres` and `python`, while kinds such as `snowflake` and `container`
+are still refused.
 - The run exits non-zero.
 - The check covers sub-playbooks and agent tool playbooks too.
 - The error names every offending step and its kind:
@@ -1158,8 +1172,8 @@ the run as successful. There is no switch to restore that behaviour. A kind
 name is matched exactly, so a mis-cased kind such as `Shell` is also
 refused.
 
-For database operations, Python code execution, and other advanced features,
-use the distributed runtime.
+For kinds the local runtime still refuses (for example `snowflake`, `transfer`,
+`container`, and `nats`) and other advanced features, use the distributed runtime.
 
 ## Best Practices
 
@@ -1503,7 +1517,8 @@ noetl run automation/examples/conditional_flow.yaml \
 ### 6. Unsupported Tools
 
 A playbook that mixes a local kind (`shell`) with kinds the local runtime cannot
-run (`postgres`, `python`) no longer runs part-way. With CLI 6.0.0 and later,
+run (in CLI 6.x, `postgres` and `python`; by `v9.28.0`, for example `snowflake`
+and `container`) no longer runs part-way. With CLI 6.0.0 and later,
 `noetl run -r local` refuses it before the first step and lists every
 offending step. See [Unsupported Tool Handling](#limitations) for the message.
 Run such a playbook with `--runtime distributed`.
