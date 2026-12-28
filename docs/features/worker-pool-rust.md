@@ -1,5 +1,156 @@
 # NoETL Rust Worker Pool
 
+:::caution[Earlier worker pool design]
+The sections from [Earlier worker pool design](#earlier-worker-pool-design) to the end of the
+page describe the NATS-era `worker-pool` crate: a Rust worker that received commands from the
+control plane over NATS JetStream and reported events and heartbeats over HTTP, written while the
+Python-era platform was still in place. That Python platform was removed in noetl/noetl
+`25bef859` (2026-08-30). The current worker no longer takes commands from NATS, and the
+`crates/worker-pool` build paths and Python server image steps below do not apply to it.
+[Worker pool on the Rust platform](#worker-pool-on-the-rust-platform) describes how the current
+`noetl-worker` binary registers, claims commands from the EHDB command bus, runs tools, and
+shuts down.
+:::
+
+## Worker pool on the Rust platform
+
+Checked on 2026-12-28 against noetl/worker v7.1.1 (`a46e2fe8`; `main` `d9e5e1a` adds only a
+`src/sharding.rs` comment change), noetl/server v4.11.8 (`29903707`), noetl/tools v6.7.0
+(`8e1fbe8b`), and noetl/ops `main` (`34ebcae0`). File paths below are in noetl/worker unless
+another repository is named. For the transports between the server and workers, see [NoETL
+Worker Communication Architecture](./noetl_worker_communication.md). For the core worker
+variables, see [Configuration](/docs/operations/configuration).
+
+The current worker is the `noetl-worker` binary built from the `noetl-worker` crate
+(`Cargo.toml`, `src/main.rs`; the container image starts it with `ENTRYPOINT
+["./noetl-worker"]`). It is a pull worker: it takes command notifications from the EHDB command
+bus, claims each command from the server over HTTP, executes it through its tool registry, WASM
+plug-in host, or hosted agent loop, and reports events back to the server over HTTP. NATS is not
+used for command delivery.
+
+### Command delivery and claiming
+
+- **EHDB command bus only.** In command mode, `NOETL_COMMAND_BUS` is required and has no
+  default. The worker consumes commands only when it is `ehdb`. `nats` is refused because that
+  transport was removed, an unset or unknown value stops startup, and `shadow` is accepted by
+  the parser but refused by the worker because the worker consumes from EHDB only in pure `ehdb`
+  mode (`src/command_bus.rs`, `src/worker.rs`). With `ehdb`, `NOETL_COMMAND_BUS_CLAIM_ADDR` is
+  required; it names the claim coordinator, for example
+  `noetl-cmdbus-writer-0.noetl.svc.cluster.local:9101` in the prod user-pool manifest (noetl/ops
+  `ci/manifests/noetl/worker-rust-deployment-prod.yaml`).
+- **Pool routing.** The worker derives its pool from `NOETL_FEED_FILTER_SUBJECT`, falling back
+  to `NATS_SUBJECT` (default `noetl.commands`), and subscribes to `commands.<pool>.>`
+  (`src/config.rs`, `src/worker.rs`). If no pool can be derived, the worker refuses to start
+  rather than defaulting to `shared`. In prod, the user pool sets
+  `NOETL_FEED_FILTER_SUBJECT=noetl.commands.shared.>` and the system pool sets
+  `noetl.commands.system.>` (noetl/ops prod manifests).
+- **Claim.** The coordinator hands the worker a notification. The worker then calls `POST
+  /api/commands/{event_id}/claim` on the server named in the notification, and a successful
+  claim response carries the full command (`src/command_bus.rs`, `src/dispatch.rs`,
+  `src/client/control_plane.rs`; noetl/server `src/main.rs`). The claim is the execution
+  commitment: after a successful claim the worker acknowledges the bus record and runs the
+  command off the pull loop (`src/worker.rs`).
+- **Server side.** The server publishes command notifications to the EHDB command bus when its
+  own `NOETL_COMMAND_BUS` is `ehdb`. `shadow` is still accepted and publishes to EHDB, but an
+  EHDB publish failure is only logged in `shadow`, and the server logs an error for the NATS
+  half, which no longer exists (noetl/server `src/handlers/execute.rs`). That variable is
+  required on the server too, and `nats` is refused (noetl/server `src/command_bus.rs`). The
+  server's event transport is selected separately by `NOETL_EVENT_BUS`, which is also required
+  and refuses `nats` (noetl/server `src/event_bus.rs`).
+
+### Registration, heartbeat, and concurrency
+
+- **Registration.** At startup the worker registers with `POST /api/worker/pool/register`. A
+  failed registration is logged and the worker keeps running (`src/worker.rs`). It sends `POST
+  /api/worker/pool/heartbeat` every `WORKER_HEARTBEAT_INTERVAL` seconds (default `15`,
+  `src/config.rs`). If the server answers a heartbeat with 404, meaning the worker is not
+  registered, the worker registers again: at once on the first such 404, then at most once every
+  four heartbeats while the server keeps answering 404 (`REREGISTER_EVERY_BEATS`)
+  (`src/worker.rs`, `src/client/control_plane.rs`; noetl/server `src/services/runtime.rs`). On
+  shutdown it calls `DELETE /api/worker/pool/deregister`. The server lists pools at `GET
+  /api/worker/pools` (noetl/server `src/main.rs`).
+- **Concurrency.** A semaphore limits in-flight commands to `WORKER_MAX_CONCURRENT` (default
+  `4`). The pull loop waits for a free slot before it takes the next command, and each command
+  claimed through the pull loop runs in its own task that holds the slot until it finishes; with
+  local drive, later commands in the same chain run inside that task and keep the same slot
+  (`src/worker.rs`).
+- **Identity.** `WORKER_ID` defaults to a random UUID, `WORKER_POOL_NAME` defaults to `default`,
+  and `NOETL_SERVER_URL` defaults to `http://localhost:8082` (`src/config.rs`). The prod user
+  pool sets `WORKER_POOL_NAME=worker-rust-pool` and takes `WORKER_ID` from the pod name
+  (noetl/ops `ci/manifests/noetl/worker-rust-deployment-prod.yaml`).
+- **Health and metrics.** The worker serves `/healthz`, `/readyz`, and `/metrics` on
+  `WORKER_METRICS_BIND`, otherwise `0.0.0.0:$PORT` when `PORT` is set, otherwise `0.0.0.0:9090`
+  (`src/config.rs`, `src/metrics_server.rs`).
+
+### Tool execution
+
+The worker builds its tool registry from `noetl-tools` `create_default_registry` and adds its
+own `mcp` implementation, which replaces the `noetl-tools` `mcp` tool
+(`src/executor/command.rs`; noetl/tools `src/registry.rs`). The worker pins `noetl-tools =
+"=6.6.0"` (`Cargo.toml`). That release registers `shell`, `rhai`, `http`, `duckdb`, `ducklake`,
+`postgres`, `python`, `snowflake`, `transfer`, `script`, `playbook`, `provider`, `noop`,
+`task_sequence`, `result_fetch`, `artifact`, `container`, `nats`, `mcp`, and `subscription`
+(noetl/tools v6.6.0 `src/tools/mod.rs`). `kind: object_store`, added in noetl/tools v6.7.0, is
+not in the v6.6.0 registry, and it is a [local CLI runtime](/docs/reference/tools/object_store)
+kind. `kind: agent` is registered only when `NOETL_WORKER_AGENT_TOOL` is exactly `true`; the
+prod user pool sets it. The opt-in hosted agent loop, used for `kind: agent` steps with
+playbook-bound tools only when `NOETL_WORKER_AGENT_TOOL` and `NOETL_WORKER_AGENT_PLAYBOOK_TOOLS`
+are both exactly `true`, runs outside the registry (`src/executor/command.rs`,
+`src/executor/agent_host.rs`). `kind: wasm` does not go through the registry either: the worker
+routes it to its WASM plug-in host, which is compiled in by default (`src/executor/command.rs`,
+`Cargo.toml`).
+
+Local drive is optional. With `NOETL_WORKER_LOCAL_DRIVE=true` (default off) on the worker and
+`NOETL_SERVER_ADVANCE_API=true` (default off; noetl/server `src/config/app.rs`) on the server, a
+worker can drive the next step itself after a command ends with `command.completed`, instead of
+leaving that drive to the system pool. A parked step (`pending_callback`) and the
+`__orchestrate__` step are excluded, and a tool result with status `Error` or `Timeout` ends as
+`command.failed` only when `NOETL_EXECUTION_FAIL_ON_STEP_ERROR` is on
+(`src/executor/command.rs`; the prod user pool sets it). The server also falls back to the
+normal drive unless its off-server state-builder topology and publish settings allow it
+(noetl/server `src/handlers/advance.rs`). Before running a command, the worker checks that at
+least `NOETL_LOCAL_DRIVE_MIN_FREE_SLOTS` other slots are free (default `1`); if not, the command
+takes the normal path (`src/worker.rs`, `src/local_drive.rs`). For an eligible completion, the
+worker requests the drive input from the server (`POST /api/executions/{execution_id}/advance`,
+phase `begin`), builds the drive state, runs `system/orchestrate` in its own WASM host, and
+sends the result back for the server to apply (`src/executor/command.rs`). When applying it, the
+server normally claims the first next command on this worker's pool subject for this worker and
+returns it, and the worker runs it on the same slot; against a server without that handoff, the
+worker claims a same-pool next command itself (`src/executor/command.rs`). Chaining onto the
+same slot needs `NOETL_FEED_FILTER_SUBJECT` set explicitly, because local drive reads only that
+variable and does not fall back to `NATS_SUBJECT` (`src/local_drive.rs`). If the server does not
+serve the advance API, the worker turns local drive off for the rest of the process
+(`src/local_drive.rs`). The prod user pool sets `NOETL_WORKER_LOCAL_DRIVE=true`.
+
+### Sharding and shutdown
+
+- **Shard settings.** At startup the worker validates `NOETL_SHARD_COUNT` (default `1`) and
+  `NOETL_SHARD_INDEX` (default `0`). `NOETL_SHARD_COUNT` must be a positive divisor of 4096, and
+  the index must be smaller than the count (`src/main.rs`, `src/sharding.rs`). These settings
+  change EHDB event-log shard ownership only when `NOETL_EHDB_EVENTLOG_BACKEND=durable_segment`
+  is selected; the default backend is `local_reference`.
+- **No affinity steering.** The worker's `AffinityConfig` is runtime-inert: nothing outside
+  tests reads it, so setting `NOETL_STATE_AFFINITY_ROUTE` does not steer commands
+  (`src/sharding.rs`). noetl/ops `676f928b` removed that variable from the prod system-pool
+  manifests, and the prod manifests no longer set it.
+- **Drain.** On SIGTERM or SIGINT the worker stops claiming, waits for in-flight commands up to
+  `NOETL_WORKER_DRAIN_TIMEOUT_SECS` (default 150 seconds, or 20 seconds on a process that hosts
+  a bus writer), deregisters, and then seals any EHDB writer it hosts within
+  `NOETL_EHDB_SHUTDOWN_TIMEOUT_MS` (default 15000) (`src/main.rs`, `src/worker.rs`).
+- **Other mode.** `WORKER_MODE=subscription` runs the same binary as the continuous subscription
+  runtime instead of the command-pull pool (`src/main.rs`). That mode starts before the command-bus
+  setup, so the `NOETL_COMMAND_BUS` requirement above applies to command mode.
+
+## Earlier worker pool design
+
+Every section from here to the end of the page is the original worker pool page. It describes
+the NATS-era `worker-pool` crate, a Rust worker that ran alongside the Python-era control plane.
+That Python platform was removed in noetl/noetl `25bef859` (2026-08-30); the legacy crates
+workspace that held `worker-pool` had been removed earlier, in noetl/noetl `f8e380b8`
+(2026-03-03). The page also carries a "NATS-era page" note added later.
+
+# NoETL Rust Worker Pool
+
 The Rust Worker Pool is a high-performance worker implementation that executes workflow commands received from the NoETL control plane via NATS messaging.
 
 Benchmark and performance results for each release are in the [worker benchmarks](https://github.com/noetl/benchmarks/tree/main/components/worker).
