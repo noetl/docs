@@ -57,7 +57,7 @@ PVC result tier, or partial-result streaming.
   `command.claimed` event already exists (`src/handlers/events.rs`).
 - **Loop completion (P0.2).** The runtime does not emit `loop.done` events, and the DDL has no
   `uidx_event_loop_done_loop_id` index. A sequential or parallel loop step records
-  `iterations_expected` on its `step.enter` and completes once that many distinct iteration
+  `iterations_expected` on its `step.enter` and, if the loop is non-empty and no iteration has failed, completes once that many distinct iteration
   `command_id`s have completed; repeated completions of the same `command_id` are ignored
   (`orchestrate-core/src/state.rs`). When the completed loop step's `next` arcs are evaluated,
   `event.name` is `loop.done` (`orchestrate-core/src/orchestrator.rs`).
@@ -116,7 +116,7 @@ PVC result tier, or partial-result streaming.
 ### Phase 3: distributed fan-out
 
 There is no `loop_mode: fanout`. A step's `loop:` uses `loop.spec.mode`: `sequential`
-(default) dispatches the next iteration when the previous one completes, `parallel` dispatches every
+(default) dispatches the next iteration when the previous one completes (unless a step or loop iteration has failed), `parallel` dispatches every
 item at once, and `cursor` alternates claim commands with body commands. Each iteration is an
 ordinary command. By default it is published to the execution's worker pool, where workers claim commands
 as competing consumers, so parallel iterations can run on different workers (noetl/worker
@@ -138,13 +138,13 @@ counts that iteration as done; with `NOETL_EXECUTION_FAIL_ON_STEP_ERROR` set (of
 such a result becomes `command.failed`, unless an explicit `case` exited the step (noetl/worker `src/executor/command.rs`). A tool call that
 fails outright in the worker, and a terminal pre-dispatch failure, are reported as `command.failed`; a
 transient pre-dispatch failure with attempts remaining emits no terminal event (noetl/worker
-`src/executor/command.rs`). A `command.failed`
-event marks the loop step failed, and on a `command.failed` trigger the orchestrator issues no
-commands and ends the execution with `playbook.failed` if no step is still running
+`src/executor/command.rs`). Since noetl/server v4.11.8, a `command.failed`
+event records a failed loop iteration. From the first failure, the orchestrator issues no new commands;
+the loop step becomes failed once its issued iterations have settled, and the orchestrator ends the
+execution with `playbook.failed` after outstanding work has drained
 (`orchestrate-core/src/state.rs`, `orchestrate-core/src/orchestrator.rs`). See
 [Distributed Fan-Out Mode Spec](./distributed_fanout_mode_spec.md) for loop modes, iteration commands,
-and fan-in. That page predates the current `start`-loop behavior, so for loops on the `start` step,
-follow the paragraph above.
+and fan-in. See the same page for the server versions that introduced the `start`-loop behavior described above.
 
 ### Phase 4: communication
 

@@ -35,7 +35,7 @@ and no shard, fan-in or reducer machinery of the kind the proposal below describ
 |---|---|
 | `loop.in` | Collection expression. Required for `sequential` and `parallel`; a cursor loop uses `loop.cursor` instead (`orchestrate-core/src/parse.rs`). |
 | `loop.iterator` | Name under which each item is bound. Must not be empty. |
-| `loop.spec.mode: sequential` (default) | Dispatches iteration 0 on entry, then the next iteration each time the previous one completes (`orchestrate-core/src/orchestrator.rs`, `orchestrate-core/src/playbook.rs`). |
+| `loop.spec.mode: sequential` (default) | If the collection is non-empty, dispatches iteration 0 on entry, then, while no step or loop iteration has failed, the next iteration each time the previous one completes (`orchestrate-core/src/orchestrator.rs`, `orchestrate-core/src/playbook.rs`). |
 | `loop.spec.mode: parallel` | Dispatches every item at once on entry (`orchestrate-core/src/orchestrator.rs`). |
 | `loop.spec.mode: cursor` | Claim-based loop: the orchestrator runs the `loop.cursor.claim` SQL as a tool command, fans the step body out over the claimed rows, and re-claims until a claim returns no rows. |
 | `loop.spec.max_in_flight` | Parsed but not read. The parser warns that it does not bound fan-out, because a parallel loop dispatches every item at once, and points cursor loops to `loop.spec.frame.row_concurrency` (`orchestrate-core/src/parse.rs`). |
@@ -50,15 +50,23 @@ on commas and newlines. A `null` or boolean result fails the execution with a va
 loop step. An empty collection emits `step.enter` and a synthetic `step.exit` with an empty result, so the
 step's `next` arcs still run, and dispatches no command.
 
-If the `start` step itself has a `loop:`, the server's initial dispatch handles it
+If the `start` step itself has a sequential or parallel `loop:`, the server's initial dispatch handles it
 (`src/handlers/execute.rs`). It requires `loop.in` to resolve to a JSON array, with no object, number or
 string coercion, and it follows the same parallel/sequential rule for the first dispatch: a sequential
-loop on `start` gets only iteration 0 there, and the orchestrator dispatches the later iterations. An empty array
-emits `step.enter` with `iterations_expected: 0` and no command and no `step.exit`. The initial dispatch does not
-handle `mode: cursor`: a cursor loop on `start` without an array-valued `loop.in` fails the execute request
-with a validation error, and one that also has a non-empty array-valued `loop.in` dispatches only iteration 0, as a collection item.
-Neither the claim loop nor, in that case, any later iteration runs, so with more than one item the step never
-completes. Put a cursor loop on a step that another step routes to.
+loop on `start` gets only iteration 0 there for a non-empty array, and the orchestrator dispatches the later iterations. Since noetl/server v4.11.5, an empty array
+emits `step.enter` with `iterations_expected: 0` together with a synthetic `step.exit`, and dispatches
+no command. The server then drives the orchestrator from that `step.exit`: directly after recording the
+execution as started, or, when events are published for later materialization, after the events are
+materialized (`src/handlers/execute.rs`, `src/handlers/internal.rs`). The step completes with an empty result
+list, and its `next` arcs are evaluated.
+
+Since noetl/server v4.11.7, the initial dispatch also handles `mode: cursor` on `start`. It does not evaluate
+`loop.in`; it writes `step.enter` with `__cursor_loop: true` (and no `iterations_expected`) together with the frame-0
+claim command in one batch, and dispatches that claim. The orchestrator then runs the remaining frames as it
+does for a cursor loop entered later in the workflow. A cursor loop without a `loop.cursor` block fails the
+execute request with a validation error. The server plans and validates the initial dispatch before writing
+`playbook_started`, so such a validation error, or a non-array `loop.in` on a sequential or parallel loop, leaves
+no execution behind (`src/handlers/execute.rs`).
 
 ### Iteration commands and distribution
 
@@ -92,12 +100,15 @@ completes. Put a cursor loop on a step that another step routes to.
   (noetl/worker `src/sharding.rs`) is runtime-inert: nothing outside tests reads it. The worker's
   `NOETL_SHARD_INDEX` / `NOETL_SHARD_COUNT` affect EHDB event-log shard ownership only when
   `NOETL_EHDB_EVENTLOG_BACKEND=durable_segment` is selected (default `local_reference`, noetl/worker
-  `src/ehdb/eventlog_backend.rs`).
+  `src/ehdb/eventlog_backend.rs`). Since noetl/worker v7.1.1, the worker refuses to start unless
+  `NOETL_SHARD_COUNT` divides 4096 (1, 2, 4, and so on up to 4096) and `NOETL_SHARD_INDEX` is less than
+  `NOETL_SHARD_COUNT`. This check applies in both command and subscription mode, whatever the EHDB backend
+  (noetl/worker `src/sharding.rs`, `src/main.rs`).
 
 ### Completion, results and failure
 
 - **Fan-in (sequential and parallel loops).** The orchestrator emits one `step.enter` whose context carries `iterations_expected` (for a loop on
-  `start`, the server's execute handler emits it, with the value under `result.context`). The step
+  `start`, the server's execute handler emits it, with the value under `result.context`). For a non-empty loop without failures, the step
   completes only when that many distinct iteration `command_id`s have completed; completions are deduplicated
   by `command_id` (`orchestrate-core/src/state.rs`). The step result is then the list of per-iteration
   results in arrival order, which in parallel mode may differ from dispatch order. When the completed loop
@@ -110,18 +121,18 @@ completes. Put a cursor loop on a step that another step routes to.
   `iterations_expected` stays at the count from entry. If the collection no longer has an item at that index, no
   further iteration is dispatched in that pass, and the step does not complete unless a later completion event
   re-evaluates `loop.in` to a collection that has an item at that index.
-- **Failure.** A `command.failed`, `action_failed` or `step_failed` event marks the step failed
-  (`orchestrate-core/src/state.rs`). All iterations of a loop step share that one step state. On a
-  `command.failed` trigger the orchestrator issues no commands and, if no step is still running, ends the
-  execution with `playbook.failed` (`orchestrate-core/src/orchestrator.rs`). A failed step does not count as
-  running, and sibling iterations are not tracked as separate running steps, so in parallel mode
-  `playbook.failed` can be emitted while other iterations are still executing. A later `command.issued`,
-  `command.claimed` or `command.started` event for a sibling iteration sets the step back to a running state.
-  For sequential and parallel loops, later sibling `command.completed` events still count toward
-  `iterations_expected`, but the step can reach that count only if the failed iteration's own `command_id`
-  completes as well. The step's state then follows the latest of these events: a sibling iteration issued, claimed or
-  started afterwards sets it back to a running state, where it stays after that sibling completes, and a later
-  sibling failure marks it failed again. There is no fail-fast, partial-success or allow-partial policy.
+- **Failure.** Since noetl/server v4.11.8, a `command.failed`, `action_failed` or `step_failed` event records a
+  failed iteration of a loop step and keeps the first error. A loop command that parks waiting for a callback
+  stays outstanding until it is settled by `call.done` or by a failure event; a failed `call.done` callback
+  is also recorded as a failed iteration. The loop step itself becomes failed once every
+  iteration already issued for it has completed or failed; a non-loop step is marked failed immediately
+  (`orchestrate-core/src/state.rs`). On every drive pass, before dispatching anything, the orchestrator checks
+  for failures. Once a step has failed or a loop has a failed iteration, it issues no new commands and waits
+  for outstanding work: every expected iteration of a parallel loop, the commands already issued by a
+  sequential or cursor loop (including the pending first command of a loop that was just entered), and other running steps. It does not cancel work already issued. When that work
+  has drained, it ends the execution with `playbook.failed`. A late `command.claimed` or `command.started`
+  event does not reopen a completed or failed step (`orchestrate-core/src/orchestrator.rs`,
+  `orchestrate-core/src/state.rs`). There is no fail-fast, partial-success or allow-partial policy.
 - **Retries.** Retries inside an iteration are the tool's own `retry:` settings or, in a tool pipeline,
   a `spec.policy.rules` rule whose matching `then.do` (or `else.then.do`
   for a catch-all rule) is `retry`; the other verbs (`jump`, `break`, `fail`, `continue`) control pipeline flow (noetl/tools
