@@ -7,7 +7,7 @@ description: The NoETL playbook grammar and tool kinds, generated from the code 
 # Generated DSL reference
 
 :::info[Generated]
-Generated from [noetl/server@687e771e5f2d](https://github.com/noetl/server/tree/687e771e5f2da8ca896e39b1fc90010c4d9e1a96/orchestrate-core/schema) (orchestrate-core 0.3.8). **Do not edit**: change the Rust types and regenerate. Machine-readable copies live on [noetl.ai](https://noetl.ai).
+Generated from [noetl/server@9123b79e18e0](https://github.com/noetl/server/tree/9123b79e18e0acea63ad8e81d7c83f4690bde384/orchestrate-core/schema) (orchestrate-core 0.3.9). **Do not edit**: change the Rust types and regenerate. Machine-readable copies live on [noetl.ai](https://noetl.ai).
 :::
 
 These pages are generated from `noetl-orchestrate-core`, the Rust types the NoETL server parses
@@ -18,9 +18,9 @@ pages are the exact, current grammar.
 |---|---|
 | apiVersion | `noetl.io/v2` |
 | Document kind | `Playbook` |
-| orchestrate-core | `0.3.8` |
-| Schema digest | `sha256:54c6bf05b4d7d69d94ae5a0b9733cc6ff9d8560eca55a23b3208297365eacf9c` |
-| Source | [noetl/server@687e771e5f2d](https://github.com/noetl/server/commit/687e771e5f2da8ca896e39b1fc90010c4d9e1a96) |
+| orchestrate-core | `0.3.9` |
+| Schema digest | `sha256:29e1346bd0749a963695903b871f51f0c3a54a9254da0fee5b81a9ecc9658b75` |
+| Source | [noetl/server@9123b79e18e0](https://github.com/noetl/server/commit/9123b79e18e0acea63ad8e81d7c83f4690bde384) |
 
 - [Grammar](./grammar): every playbook construct and its fields.
 - [Tool kinds](./tool-kinds): every `tool.kind`, whether it is enabled by default, its gate, and whether it is retired.
