@@ -163,9 +163,17 @@ JetStream command and event transport, standalone `noetl-projector` StatefulSet,
   transitions happens only when that flag is `false` (`src/config/app.rs`, `src/handlers/events.rs`).
   For a locally executed playbook, `POST /api/execute` builds the `start` step in the server. A `start`
   loop in `parallel` mode dispatches every item there, while a `sequential` `start` loop (the default)
-  dispatches only iteration 0 and leaves later iterations to the drive. A `start` loop whose `in` does not
+  dispatches only iteration 0 for a non-empty array and leaves later iterations to the drive. A sequential or parallel `start` loop whose `in` does not
   resolve to a JSON array is rejected (`src/handlers/execute.rs`). A deployment using the default drive therefore needs a worker whose
-  filter is `noetl.commands.system.>`.
+  filter is `noetl.commands.system.>`. Since noetl/server v4.11.5, a sequential or
+  parallel `start` loop whose `in` resolves to an empty array emits `step.enter` and a synthetic `step.exit`
+  together and dispatches no command; the `step.exit` then triggers the drive, directly or, under publish-only
+  event ingest, after the events are materialized (`src/handlers/execute.rs`, `src/handlers/internal.rs`).
+  Since noetl/server v4.11.7, the server plans the `start` step before writing `playbook_started`, and a
+  `mode: cursor` loop on `start` does not evaluate `in`: the server writes `step.enter` with `__cursor_loop: true`
+  together with the frame-0 claim and dispatches that claim, after which the drive continues the cursor loop.
+  Since noetl/server v4.11.8, when a step or loop iteration fails, the orchestrator stops issuing follow-up commands and waits for outstanding work to finish before ending the execution with `playbook.failed`
+  (`orchestrate-core/src/orchestrator.rs`).
 
 ### Data plane: result externalization, `noetl://` URIs, and Arrow IPC cache
 
@@ -261,7 +269,11 @@ JetStream command and event transport, standalone `noetl-projector` StatefulSet,
   `NOETL_SHARD_COUNT > 1` and `NOETL_PEER_URL_TEMPLATE` is set; `src/affinity.rs`); worker
   `AffinityConfig` is runtime-inert (`noetl/worker` `src/sharding.rs`), and
   `NOETL_SHARD_INDEX` / `NOETL_SHARD_COUNT` affect worker EHDB event-log shard ownership only when
-  `NOETL_EHDB_EVENTLOG_BACKEND=durable_segment` (`noetl/worker` `src/ehdb/eventlog_backend.rs`).
+  `NOETL_EHDB_EVENTLOG_BACKEND=durable_segment` (`noetl/worker` `src/ehdb/eventlog_backend.rs`). Since
+  `noetl/worker` v7.1.1, worker startup also refuses a `NOETL_SHARD_COUNT` that is zero or does not divide
+  4,096, and a `NOETL_SHARD_INDEX` greater than or equal to `NOETL_SHARD_COUNT`. The worker runs this check in
+  both command and subscription mode, regardless of the event-log backend (`noetl/worker` `src/main.rs`,
+  `src/sharding.rs`).
 
 ### Comparison with the Python-era specification below
 
@@ -271,7 +283,7 @@ JetStream command and event transport, standalone `noetl-projector` StatefulSet,
 | NATS JetStream command/event streams and same-transaction `noetl.outbox` mirroring | Server requires `NOETL_COMMAND_BUS` and `NOETL_EVENT_BUS` (`ehdb` or transitional `shadow`; `nats` rejected; event publishing also requires `NOETL_EVENT_INGEST_PUBLISH_ONLY=true` and `NOETL_EVENT_BUS_WRITER_ADDRS`); command-mode worker requires `NOETL_COMMAND_BUS=ehdb`. `noetl.outbox` has no server writer. |
 | Standalone `noetl-projector` StatefulSet with NATS durable consumer shards | Single `noetl-worker` runtime binary. Server self-writes `noetl.projection_snapshot` when gated checks pass (500-event minimum interval); opt-in command-mode projector loop (`NOETL_PROJECTOR_ENABLED`) drains the EHDB event bus. |
 | Python `TempStore` (256 KB inline cap), multi-cloud `PayloadStore` (S3/GCS/Azure/SeaweedFS), and Tier 1.5 Arrow IPC | `100 KiB` default inline cap (`__orchestrate__` always inline), `PUT /api/result/{execution_id}`, `noetl://` URIs, `/api/internal/objects/{*key}` (`postgres` default; GCS requires both `NOETL_OBJECT_STORE_BACKEND=gcs` and `NOETL_OBJECT_STORE_GCS_BUCKET`), and command-mode `ArrowIpcSharedMemoryCache` (default 256 MiB). |
-| `EventStorePort` / `ProjectionStorePort` Python protocols, YAML runtime config schema, KEDA autoscaler | Environment-variable configuration on `noetl-server` and `noetl-worker`, embedded `ehdb-reference` (Git tag `v0.15.1`) tiers, and 4,096-partition xxHash64 sharding (server startup rejects `NOETL_SHARD_COUNT` not dividing 4,096; the worker does not enforce that divisibility). KEDA can still scale workers from EHDB lag metrics, which are exposed only when their listeners are bound: `ehdb_feed_shard_lag` on `NOETL_COMMAND_BUS_METRICS_BIND`, and `ehdb_events_group_lag` on the separate `NOETL_EVENT_BUS_METRICS_BIND`. |
+| `EventStorePort` / `ProjectionStorePort` Python protocols, YAML runtime config schema, KEDA autoscaler | Environment-variable configuration on `noetl-server` and `noetl-worker`, embedded `ehdb-reference` (Git tag `v0.15.1`) tiers, and 4,096-partition xxHash64 sharding (server startup rejects `NOETL_SHARD_COUNT` not dividing 4,096; since `noetl/worker` v7.1.1, worker startup rejects it too). KEDA can still scale workers from EHDB lag metrics, which are exposed only when their listeners are bound: `ehdb_feed_shard_lag` on `NOETL_COMMAND_BUS_METRICS_BIND`, and `ehdb_events_group_lag` on the separate `NOETL_EVENT_BUS_METRICS_BIND`. |
 
 ## Python-era distributed runtime
 
