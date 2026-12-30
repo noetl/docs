@@ -71,21 +71,21 @@ is entered, and reused for every later frame (noetl/server#617).
    completed and emits a `step.exit` whose context carries `__cursor_drained: true`. The step's
    `next` arcs are then evaluated with `event.name` set to `loop.done`, as for any completed
    loop step, so a `when: '{{ event.name == "loop.done" }}'` arc fires.
-6. **Failure.** A `command.failed`, `action_failed` or `step_failed` event for the step marks it
-   failed (`orchestrate-core/src/state.rs`). All claim and body commands of a cursor step share
-   that one step state. On a `command.failed` trigger, the orchestrator issues no commands in
-   that pass and ends the execution with `playbook.failed` if no step is still running
-   (`orchestrate-core/src/orchestrator.rs`). A failed step does not count as running, and
-   sibling body commands of the same cursor step are not tracked as separate running steps, so
-   `playbook.failed` can be emitted while other rows of the frame are still executing on
-   workers. A `command.issued`, `command.claimed` or `command.started` event for any claim or
-   body command of the step sets the step back to a running state. That includes a sibling row
-   whose `command.claimed` or `command.started` is recorded after the failure, so the failure
-   can be held back even when no other step is running. Later completion events, from sibling
-   rows or from other steps, can then drive the failed cursor step again, because the cursor
-   drive skips only completed steps, and those drives can dispatch the frame's remaining rows. A
-   failed row never counts as completed, so the frame never finishes and the next claim is not
-   issued; the execution can stall instead of ending with `playbook.failed`. There are no leases
+6. **Failure.** Since noetl/server v4.11.8, a `command.failed`, `action_failed` or `step_failed`
+   event for the cursor step records a failed claim or body command and keeps the first error.
+   All claim and body commands of a cursor step share one step state. A cursor command that
+   parks waiting for a callback stays outstanding until it is settled by `call.done` or by a
+   failure event; a failed `call.done` callback is also recorded as a failure. The cursor step
+   itself becomes failed once every claim and body command already issued for it has completed
+   or failed (`orchestrate-core/src/state.rs`). On every drive pass, before dispatching
+   anything, the orchestrator checks for failures. Once a step has failed or a loop has a failed
+   iteration or cursor command, it issues no new commands: no remaining rows of the frame and no
+   further claim. It waits for the commands already issued by sequential or cursor loops
+   (including the pending first command of a loop that was just entered), every expected
+   iteration of a parallel loop, and other running steps. It does not cancel work already
+   issued. When that work has drained, it ends the execution with `playbook.failed`. A late
+   `command.claimed` or `command.started` event does not reopen a completed or failed step
+   (`orchestrate-core/src/orchestrator.rs`, `orchestrate-core/src/state.rs`). There are no leases
    or heartbeats, so a row left claimed by a failed attempt is reclaimed only if the claim SQL
    does it.
 7. **Re-entry.** If the workflow loops back into the cursor step, the new `step.enter` clears
@@ -95,13 +95,14 @@ Frames are tracked in the orchestrator's folded step state (`cursor_frames`), wh
 from the event log. There is one claim in flight per cursor step at a time, and frames are
 processed one after another.
 
-A cursor loop cannot be the initial `start` step. The server's initial dispatch treats a
-`loop:` on `start` as a collection loop and requires `loop.in` to resolve to a JSON array
-(`src/handlers/execute.rs`). A cursor loop has no `loop.in`, so the empty expression is typed
-as `null` and the execute request fails with the validation error "start step loop.in must
-resolve to a JSON array, got: null". By then a `playbook_started` event has already been
-written for the new execution, and no command and no terminal event follow it. Put the cursor
-loop on a step that another step routes to.
+Since noetl/server v4.11.7, the initial `start` step can itself be a cursor loop. The initial
+dispatch handles `mode: cursor` on `start` without evaluating `loop.in`: it writes `step.enter`
+with `__cursor_loop: true` (and no `iterations_expected`) together with the frame-0 claim command
+in one batch, and dispatches that claim. The orchestrator then runs the remaining frames as it
+does for a cursor loop entered later in the workflow. A cursor loop without a `loop.cursor` block
+fails the execute request with a validation error. The server plans and validates the initial
+dispatch before writing `playbook_started`, so such a validation error leaves no execution
+behind (`src/handlers/execute.rs`).
 
 ### Differences from the Python implementation
 
