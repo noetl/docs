@@ -4,6 +4,145 @@ description: "Refactor NoETL runtime so event.result stores status and reference
 sidebar_position: 60
 ---
 
+:::caution[Python-era PRD]
+The sections from [Python-era reference-only event results PRD](#python-era-reference-only-event-results-prd) to the end of the
+page are a product requirements document written for the Python-era platform, which noetl/noetl removed in
+`25bef859` (2026-08-30). Several of its requirements, such as keeping all output data out of
+`event.result` regardless of size, the server rejecting events that carry output data, `result_schema_version: 2`,
+the `relational|nats|object_store` reference types, and the `REFERENCE_NOT_AVAILABLE` error, are not how the Rust
+platform stores or resolves step results. [Reference-only event results on the Rust
+platform](#reference-only-event-results-on-the-rust-platform) describes the current behavior.
+:::
+
+## Reference-only event results on the Rust platform
+
+Checked on 2026-12-30 against noetl/server v4.11.9 (`11d88019`; `main` `cf75f3eb` changes only comments),
+noetl/worker v7.1.1 (`a46e2fe8`; `main` `8e838b37` changes only comments), and noetl/tools v6.6.0 (`293bdd18`,
+pinned by worker v7.1.1) and v6.7.0 (`8e1fbe8b`). File paths below are in noetl/server unless another
+repository is named. For the wider split between control-plane events and result storage, see
+[NoETL Data Plane Architecture](./noetl_data_plane_architecture.md).
+
+PostgreSQL `noetl.event` is the authoritative event store. The Rust platform records step results in events,
+but it does not make `event.result` strictly reference-only: the worker emits a tool result inline when it is
+within the inline budget, and tries to replace a larger result with a reference. The inline budget is a rule
+about what the worker emits. The server does not write the `__orchestrate__` drive's command events to
+`noetl.event`; the drive command is recorded only in `noetl.command` (`src/handlers/execute.rs`,
+`src/handlers/events.rs`). The optional
+permanent-log leaning described below can move smaller inline results out of stored rows.
+
+### Event result shape
+
+- The database constraint `chk_event_result_shape` requires `noetl.event.result` to be null or an object with a
+  string `status`, and allows only the top-level keys `status`, `reference`, and `context`; `reference` and
+  `context` must be objects when present (`db/ddl/postgres/schema_ddl.sql`). It does not limit the size of `context` and does
+  not require a reference.
+- On ingest, the server builds that envelope in `build_result_object` (`src/handlers/events.rs`). A worker
+  `call.done` sends `{command_id, call_index, result: <result object>}` as its event context (noetl/worker
+  `src/executor/command.rs`), and the server stores the event context as `result.context`. The stored row is
+  therefore normally `{status, context: {command_id, call_index, result: ...}}`, with the tool result inside
+  `result.context.result`.
+- The server scrubs credential-like values from the envelope (`sanitize_sensitive_data`, `src/sanitize.rs`), but
+  it does not reject an event because its context contains tool output. There is no `result_schema_version`
+  field and no ingest check that rejects output data.
+
+### Inline results and references
+
+The worker builds the `call.done` result object in `build_call_done_result` (noetl/worker
+`src/executor/command.rs`), after scrubbing credentials from a copy of the tool result (noetl/worker
+`src/scrub.rs`).
+
+- **Inline.** If the serialized tool result is at most `NOETL_EVENT_RESULT_CONTEXT_MAX_BYTES` (default `102400`,
+  100 KiB), the worker emits `{status, context}` with the tool result inline. The `__orchestrate__` drive result
+  is always emitted inline, whatever its size, because the server decodes it to advance the drive.
+- **Over budget.** For a larger result, the worker calls `PUT /api/result/{execution_id}` and stages the result
+  in a same-node shared-memory cache. The shape it emits depends on whether the PUT returned success and
+  whether the shared-memory stage succeeded:
+  1. Durable store and shared memory: `{status, context: {data: {_ref, _uri}}, reference}`. `reference.kind` is
+     `result_ref`, and `reference` also carries the legacy `ref`, `store`, `scope`, `meta` (`bytes`, `sha256`,
+     content type), the shared-memory `ipc` hint, and `extracted`, a summary built with a budget of
+     `MAX_EXTRACTED_BYTES` (4096 bytes). The worker then stamps `reference.uri` with the canonical logical URI
+     `noetl://<tenant>/<project>/results/<eid>/<step>/<frame>/<row>/<attempt>` (`stamp_logical_uri`; tenant and
+     project default to `default`, noetl/tools `noetl-locator`). `_uri` is always that canonical URI. `_ref` is the
+     canonical URI when `NOETL_RESULT_MINT_AUTHORITATIVE` is enabled on the worker, and the legacy
+     `noetl://execution/<eid>/result/<name>/<id>` reference otherwise.
+  2. Durable store only: the same reference without the `ipc` hint.
+  3. Shared memory only: `{status, reference}` carrying the shared-memory hint. That hint has no `ref`, and
+     the worker's reference resolver looks references up by `ref`, so downstream steps cannot recover the
+     result from it.
+  4. Neither: `{status}` only.
+- The PUT happens while the result object is built, before the `call.done` event is emitted. When the PUT
+  fails, the worker emits no `result_ref`; it emits a shared-memory reference or a status-only result instead.
+  A successful PUT does not by itself prove that the bytes were stored: with
+  `NOETL_RESULT_STORE_DUAL_WRITE=false`, the server skips the `noetl.result_store` insert but still returns a
+  minted reference (`src/handlers/result_store.rs`, `src/services/result_store.rs`), and the worker's optional
+  emit-time staging to the result tier (`NOETL_RESULT_PRODUCER_STAGE`, default off) is best-effort
+  (noetl/worker `src/result_producer_stage.rs`).
+- The PRD's reference `type` values (`relational`, `nats`, `object_store`) are not the reference shape the
+  worker emits. The durable store is server-mediated: `PUT /api/result/{execution_id}` writes
+  `noetl.result_store` while `NOETL_RESULT_STORE_DUAL_WRITE` is `true` (the default), and
+  `GET /api/result/resolve?ref=...` reads a result back (`src/handlers/result_store.rs`). If the legacy
+  `noetl.result_store` row is missing, that lookup falls back to the JSON result tier and searches by
+  execution and step; when a step has tiered more than one object, for example across frames or retries, it
+  returns one of them (`src/services/result_store.rs`). The PUT response
+  returns `expires_at` as null (`src/services/result_store.rs`).
+
+### Permanent log leaning
+
+With `NOETL_PERMANENT_LOG_LEAN` enabled (default off), the server's event materializer can move an inline step
+result larger than `NOETL_PERMANENT_LOG_INLINE_MAX_BYTES` (default `512` bytes) out of the persisted
+`noetl.event` row into the result store (`src/services/permanent_log_lean.rs`, `src/config/app.rs`). The
+transform runs only on the materializer path (`src/handlers/internal.rs`), which writes worker events only
+when publish-only ingest is active: `NOETL_EVENT_INGEST_PUBLISH_ONLY` is on (default off), an event transport
+is configured, and the execution is not a `system/` execution (`src/handlers/event_write.rs`). With the
+default synchronous insert, the lean flag does not change the stored row. If staging the payload fails, it
+stays inline. The rewritten result carries `kind: result_ref` and an `extracted` summary, but it drops the
+inline `context` and does not add the `reference.uri` or `context.data` accessors that the worker puts on an
+over-budget result. The same flag also moves `command.issued` inputs above the same floor out of the event's
+`context` column and leaves a `__context_ref__` marker in their place.
+
+### Reading results
+
+- **Worker.** Before rendering a command, the worker uses a heuristic to decide whether to resolve an upstream
+  step's reference: it scans the serialized command input for the step name and resolves the reference when a
+  detected access needs the bulk of the result, or when the step has no summary to read from. Otherwise it
+  leaves the `extracted` summary in place (`resolve_context_references` and `step_needs_bulk_resolution`,
+  noetl/worker `src/executor/command.rs`). When the server builds execution state itself, its
+  `NOETL_REFS_IN_STATE` setting (default `true`) keeps a reference that carries an `extracted` summary in
+  that state, while a reference without `extracted` is still resolved inline; with it `false`, the server
+  tries to resolve references inline before planning and leaves a reference as it is if the lookup fails
+  (`src/config/app.rs`, `src/handlers/events.rs`). By
+  default the worker reads `GET /api/result/resolve?ref=...`. When `NOETL_RESULT_URI_RESOLVE` or
+  `NOETL_RESULT_MINT_AUTHORITATIVE` is enabled and the reference carries a canonical URI, the worker first
+  tries the result tier by that URI and falls back to `GET /api/result/resolve`. A reference that is not found or fails to resolve is logged as a warning and left
+  as the summary. The worker does not raise a `REFERENCE_NOT_AVAILABLE` error, and that code does not appear in
+  the server, worker, or tools sources checked here.
+- **Explicit fetch.** A playbook can fetch a stored result with a `kind: artifact` step using `action: get`
+  and `input.result_ref`. The artifact tool delegates that fetch to the `result_fetch` implementation
+  (noetl/tools `src/tools/artifact.rs`, `src/tools/result_fetch.rs`). `result_fetch` itself is not a playbook
+  tool kind: the server rejects it when a playbook is registered (noetl/server
+  `src/services/catalog.rs`, `orchestrate-core/src/playbook.rs`).
+- **Status APIs.** `GET /api/executions/{execution_id}/status` returns the execution status, current step, and
+  progress counts, and a cancelled flag, without event results (`src/services/execution.rs`).
+  `GET /api/executions/{execution_id}` returns up to the 2000 most recent events and resolves stored result
+  references into the response, so that response can include full result payloads (`hydrate_status_result`,
+  `src/services/execution.rs`). An unresolvable reference is left as stored.
+
+### Tool pipelines
+
+A step whose `tool` is a list runs as a `task_sequence` in noetl/tools
+(`src/tools/task_sequence.rs`). On success, each item's data is recorded in the aggregated result under its
+task label, and running the same label again replaces that label's entry. Each completed item's result is also
+placed in the running context under its label, so later items can read it as `{{ label.field }}` (or
+`{{ label.data.field }}` when the result is an object without a `data` key), as well as through `set:` and
+`input:` bindings. The tool does not keep a `_prev` pointer. A
+`do: jump` can target a task label or `previous` (also `prev`, `_previous`, or `@previous`), which jumps one
+task back; `previous` from the first task is not a valid target.
+
+## Python-era reference-only event results PRD
+
+Every section from here to the end of the page is the original PRD written for the Python-era platform, which
+was removed in noetl/noetl `25bef859` (2026-08-30).
+
 # PRD: Reference-Only Event Results and Worker-Owned Data Plane
 
 ## 1. Context
