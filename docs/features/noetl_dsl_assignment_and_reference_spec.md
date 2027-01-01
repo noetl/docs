@@ -3,186 +3,93 @@
 :::caution[Python-era specification]
 The sections from [Python-era DSL assignment and reference specification](#python-era-dsl-assignment-and-reference-specification)
 to the end of the page are a development reference written for the Python-era platform, which noetl/noetl
-removed in `25bef859` (2026-08-30). Several of its rules are not how the Rust platform handles assignment
-and references: `output.ref` as the reference accessor, the `type`/`locator`/`auth_reference`/`meta`
-reference object, the `_ref` naming and validation rules, a `resolve` tool kind, step-level `input`
-bindings, `output` in arc-level `set`, and separate `ctx`, `step`, and `iter` scopes.
-[DSL assignment and references on the Rust platform](#dsl-assignment-and-references-on-the-rust-platform)
-describes the current behavior.
+removed in `25bef859` (2026-08-30). [DSL assignment and references on the Rust
+platform](#dsl-assignment-and-references-on-the-rust-platform) describes the current behavior.
 :::
 
 ## DSL assignment and references on the Rust platform
 
-Checked on 2027-01-01 against noetl/server v4.11.10 (`209d6b1d`; `main` is the same commit), noetl/worker
-v7.1.1 (`a46e2fe8`; `main` `b796db9` changes only comments), and noetl/tools v6.6.0 (`293bdd18`, pinned by
-worker v7.1.1) and v6.7.0 (`8e1fbe8b`; `main` `b808ba8` changes `result_fetch` comments and docs, plus
-tests). File paths below are in noetl/server unless another repository is named. The behavior described here
-is that of distributed execution on the server and worker. For how results are stored and read back, see
-[Reference-only event results on the Rust
-platform](./reference-only-event-results-prd.md#reference-only-event-results-on-the-rust-platform).
+Checked on 2027-01-01 against noetl/server v4.11.10 (`209d6b1d`), noetl/worker v7.1.1 (`a46e2fe8`), and
+noetl/tools v6.6.0 (`293bdd18`, pinned by worker v7.1.1) and v6.7.0 (`8e1fbe8b`). File paths below are in
+noetl/server unless another repository is named. This section covers distributed execution on the server
+and worker. PostgreSQL `noetl.event` is the authoritative event store.
 
-PostgreSQL `noetl.event` is the authoritative event store. The Rust platform still uses `set` at the step
-level and on `next` arcs, and a tool pipeline applies `set` between its items, but the scopes, the
-reference accessor, and the way a stored result is loaded differ from the specification below.
-
-In this section, "the orchestrator" means `orchestrate-core`, which evaluates step-level and arc-level
-`set`, `when`, and loop `in:`. By default it runs as a wasm plug-in on a system-pool worker
-(`NOETL_ORCHESTRATE_PLUGIN_DRIVE`, default `true`); the in-process server drive is the fallback
-(`src/config/app.rs`).
+The orchestrator, `orchestrate-core`, renders step-level and arc-level `set`.
 
 ### Where `set` is read
 
-- **Step level.** `set` is a step key (`orchestrate-core/src/parse.rs`, `STEP_KEYS`). The step field is
-  read as a map of assignment keys to values (`orchestrate-core/src/playbook.rs`).
-- **Arc level.** On a router arc (`next.arcs[]`), `set` is an arc key next to `step` and `when`
-  (`ARC_KEYS`). An `args` key on a router arc is ignored. In the older list form (`next: [{step: ...}]`),
-  an entry's `args` is passed through without rendering or scope stripping, and a `set` on such an entry
-  is ignored (`orchestrate-core/src/evaluator.rs`, `orchestrate-core/src/parse.rs`).
-- **Under `spec`.** A step's `spec` defines only `next_mode`, `timeout`, and `on_error`
-  (`STEP_SPEC_KEYS`), and the parser warns that no runtime reads `timeout` or `on_error`. `spec.set`
-  is reported as an unknown key and ignored; unknown keys are warnings, not errors.
-- **Inside a tool pipeline.** A step whose `tool` is a list runs as a `task_sequence` in noetl/tools. An
-  item can carry its own `set`, and a rule under the item's `spec.policy.rules` can carry `then.set`
-  (noetl/tools `src/tools/task_sequence.rs`). A single tool's `eval` rules are parsed, but no runtime
-  evaluates them, so their `set_vars` have no effect (`orchestrate-core/src/playbook.rs`).
+- A step can have `set`, and so can a router arc (`next.arcs[]`). Both take a map of assignment keys to
+  values (`orchestrate-core/src/playbook.rs`).
+- A step's `spec` has no `set` key; `spec.set` is ignored (`orchestrate-core/src/parse.rs`,
+  `STEP_SPEC_KEYS`).
+- A step whose `tool` is a list runs as a `task_sequence` in noetl/tools. Its items can carry `set`, and
+  an item's `spec.policy.rules` can carry `then.set` (noetl/tools `src/tools/task_sequence.rs`).
 
 ### Scopes
 
-The orchestrator does not keep separate `ctx`, `step`, and `iter` stores for `set`. When it applies a
-step-level or arc-level `set`, or the policy `set` values a pipeline returns, it strips a leading
-`ctx.`, `iter.`, or `step.` and writes the bare key into one flat execution context. A bare key, or a
-dotted key with any other prefix, is written as-is (`apply_set_mutations`, `orchestrate-core/src/state.rs`).
-So `ctx.page`, `iter.page`, and `step.page` all write the same variable, `page`.
+The orchestrator does not keep separate stores for `ctx`, `step`, and `iter`. For step-level and arc-level
+`set`, it strips a leading `ctx.`, `iter.`, or `step.` and writes the remaining name into one flat execution
+context (`apply_set_mutations`, `orchestrate-core/src/state.rs`). So `ctx.page`, `iter.page`, and
+`step.page` all write the same variable, `page`.
 
-Templates can read that flat context through the `ctx` alias, which the orchestrator adds when it renders
-unless the context already has a `ctx` key (`with_ctx_shims`, `orchestrate-core/src/orchestrator.rs`).
-The `workload` key normally holds the original workload input, which `build_context` stores there
-(`orchestrate-core/src/state.rs`). A `set` of `ctx.page` changes the top-level `page` but not
-`workload.page`, so the two can differ. A `set` whose bare key is `workload`, such as
-`ctx.workload`, replaces that key in the flat context.
-
-Inside a tool pipeline, the worker-side `task_sequence` behaves differently: it writes a dotted key as a
-nested object, so an item's `set: {iter.page: ...}` creates `iter.page` for later items in the same
-pipeline (`set_nested_var`, noetl/tools `src/tools/task_sequence.rs`).
-
-The `iter` namespace that loop iterations see is built per iteration command from the iterator variable,
-`_index`, and `_total` (`build_iteration_command`, `orchestrate-core/src/commands.rs`).
+Inside a tool pipeline, `task_sequence` writes a dotted key as a nested object in the pipeline's running
+context (`set_nested_var`, noetl/tools `src/tools/task_sequence.rs`).
 
 ### When `set` runs
 
-1. When a step completes, its step-level `set` is rendered against the completion context, with the step's
-   result exposed as `output`, and applied before `next` arcs are evaluated. Each completion's rendered
-   values are persisted as a `ctx.updated` event, once per completion, and later passes fold those events
-   latest-wins (`orchestrate-core/src/orchestrator.rs`, `orchestrate-core/src/state.rs`). An iterator loop
-   step completes once, after its last expected iteration, so its step-level `set` runs once, against the
-   loop's aggregate result, once per entry into the loop (`complete_iteration`,
-   `orchestrate-core/src/state.rs`). A `mode: cursor` loop is different: when its claim finds no more
-   work, the orchestrator marks the step completed and routes its arcs in the same pass, before the
-   step's completion has a completion event id, which step-level `set` requires. The cursor step's
-   own arc conditions and `set`, and the successor commands built in that pass, therefore do not see
-   its step-level `set` values (`orchestrate-core/src/orchestrator.rs`).
-2. `next` arc `when` conditions are then evaluated, with the producing step's result exposed as
-   `output`. In exclusive mode the first matching arc wins.
-3. The `set` of each selected arc is rendered and applied to the context built for that arc's destination
-   step (`orchestrate-core/src/orchestrator.rs`). Unlike step-level `set`, arc `set` is not written as a
-   `ctx.updated` event, so it reaches the destination command built in that pass. Later iterations of a
-   sequential loop step, and the body and later claim commands of a cursor loop, are built from the
-   execution context, which does not carry the arc's values; use step-level `set` for a value that
-   they must see. A join step, which has more than one upstream arc, waits until its upstreams are
-   done. A join without a `loop` is then dispatched once, from one incoming transition, and the other
-   incoming arcs are skipped before their `set` is applied, so it receives at most one incoming arc's
-   `set`, not a merge. A join that has a `loop` is not recorded as dispatched, so more than one
-   matching incoming arc can enter it in the same pass. Branches should publish values that a join
-   needs with step-level `set`. Arc `set` is rendered without the
-   `output` alias, so `{{ output.x }}` in an arc's `set` does not read the producing step's result; use
-   the step name, such as `{{ search.data.x }}` for a single-tool step (see [Inputs and
-   `output`](#inputs-and-output)), or a value that step-level `set` already wrote. If the destination
-   step is skipped by its own `when` guard, the orchestrator carries that context, including the arc's
-   `set` values, on to the next step it reaches along the skipped step's transitions.
+**Step level.** For a plain step that has completed, the orchestrator renders its `set` against the
+completion context, with the step's result exposed as `output`, before it evaluates the step's `next`
+arcs. The rendered values are recorded as a `ctx.updated` event, and rebuilding the context keeps the
+latest value for each variable (`orchestrate-core/src/orchestrator.rs`, `orchestrate-core/src/state.rs`).
 
-In a tool pipeline, an item's `set` is rendered after the item runs, with the item's raw result data as
-`output`, and merged into the pipeline's running context for later items. Policy rules are checked in order,
-the first matching rule applies, and they see `output` as
-`{status, data, error: {retryable: false}}`. When the pipeline succeeds, including when a rule
-stops it with `do: break`, the policy-rule `set` values are returned to the orchestrator in
-`_context_updates`. A `set` template that fails to render fails the pipeline (noetl/tools
-`src/tools/task_sequence.rs`).
+**Arc level.** When the orchestrator follows a selected router arc, it renders that arc's `set` and applies
+it to the context it builds for the transition (`orchestrate-core/src/orchestrator.rs`). Arc `set` is not
+recorded as a `ctx.updated` event, so use step-level `set` for values that later steps need. The
+orchestrator does not add the `output` alias when it renders arc `set`.
 
-The orchestrator reads `_context_updates` from the top level of the result data it holds for each completed
-step and applies them with the same scope stripping. These values are not written as `ctx.updated` events:
-on every pass the orchestrator re-reads them from all completed steps, in no defined order, and applies them
-after the step-level `set` values (`orchestrate-core/src/orchestrator.rs`). A pipeline's policy `set` can
-therefore overwrite a later step-level `set` of the same key, and when two pipelines write the same key the
-winner is not defined.
+If a step-level or arc-level `set` template fails to render, the orchestrator logs a warning and uses the
+unrendered value.
 
-When the server keeps the pipeline's result as a reference summary (`NOETL_REFS_IN_STATE`, default
-`true`), that summary is the summarized tool result placed under a `data` key, so `_context_updates`
-is one level down and the orchestrator does not find it (`src/handlers/events.rs`; noetl/worker
-`src/executor/command.rs`). Policy `set` values from such a pipeline are then not applied to later steps.
-They are applied when the pipeline result is inline, or when references are resolved inline with
-`NOETL_REFS_IN_STATE=false`. For an iterator loop step, the aggregate result is a list, so a looped
-pipeline's `_context_updates` are not applied.
-
-If a `set` template fails to render in the orchestrator, it logs a warning and uses the unrendered value.
+**Tool pipelines.** An item's `set` is applied after the item runs and updates only the pipeline's running
+context. Policy rules can also update that running context conditionally. Use the step's own `set` to
+publish values to later steps.
 
 ### Inputs and `output`
 
-- `input` is a tool key. The tool spec accepts `input` as an alias of `args`, and `input` is the form
-  playbooks should write (`orchestrate-core/src/playbook.rs`). A step's own keys are `step`, `desc`,
-  `spec`, `when`, `args`, `vars`, `set`, `loop`, `tool`, and `next`; in distributed execution,
-  a step-level `input` is an unknown key and is ignored. Step-level `vars` is parsed but ignored, and the
-  parser suggests step-level `set` instead (`orchestrate-core/src/parse.rs`).
-- Where the orchestrator binds `output` (step-level `set` and arc `when`), `output` is the completing
-  step's unwrapped result data. When that data is an object without a `data` key, the orchestrator adds
-  `data` pointing at the same object, so `output.data.x` and `output.x` both resolve
-  (`output_namespace`, `orchestrate-core/src/orchestrator.rs`). A result kept as a reference summary
-  is different: the summary is the summarized tool result, which already has a `data` key, so for a
-  single-tool step `output.data.x` reads the tool's field `x` while `output.x` does not. The same
-  nesting applies to the step-name binding, such as `{{ search.data.x }}`. For a completed iterator loop step, the
-  result is the list of per-iteration `command.completed` results in arrival order, which normally carry
-  `command_id` and `status` rather than the iteration's tool output (`orchestrate-core/src/state.rs`;
-  noetl/worker `src/executor/command.rs`). The runtime does not add `output.ref` or `output.error`
-  to `output`.
+- Put bindings in the tool's `input`. The tool spec accepts `input` as an alias of `args`
+  (`orchestrate-core/src/playbook.rs`). A step-level `input` is ignored, and step-level `vars` is parsed but
+  ignored (`orchestrate-core/src/parse.rs`).
+- In step-level `set` and in the arc `when` conditions of a completed step, the orchestrator binds
+  `output` from that step's result. It does not add the `output.ref` field from the specification below
+  (`output_namespace`, `orchestrate-core/src/orchestrator.rs`).
 
 ### References
 
-- When a result is stored by reference and the server keeps that reference in execution state
-  (`NOETL_REFS_IN_STATE`, default `true`), the step's binding carries the locator accessors `_ref`,
-  `_store`, and `_uri` next to a bounded summary of the result, for the fields the reference has
-  (`with_ref_accessors`, `src/handlers/events.rs`, `src/config/app.rs`). Templates read the reference as
-  `{{ <step>._ref }}`, and a step-level `set` can copy it with `{{ output._ref }}` when the completing
-  step's kept summary carries it.
-- Nothing enforces the `_ref` naming rule. The server does not check that a key ending in `_ref` receives
-  a reference, or that other keys do not.
-- Step-level and arc-level `set`, `when`, and loop `in:` are rendered by the orchestrator. For a result
-  the server holds only as a reference summary, they see that summary, not the stored payload
-  (`orchestrate-core/src/orchestrator.rs`, `orchestrate-core/src/commands.rs`).
-- Tool inputs are not always hydrated either. The orchestrator renders most single-tool configuration itself,
-  against the summary. It leaves a template for the worker to render only for the `http`, `python`,
-  `postgres`, `duckdb`, `ducklake`, `shell`, `script`, and `snowflake` kinds, and only when the
-  whole value is one `{{ search.offers }}`-style expression, optionally with `| default({})` or `| default([])`,
-  and the value is not under `kind`, `timeout`, `retry`, `auth`, `sink`, or `on_provider_error`.
-  Mixed strings, other filters, `ctx.` or `workload.` paths, a bare `{{ step }}`, and loop iteration
-  commands are rendered from the summary. This reference deferral is also off when
-  `NOETL_ATOMIC_ITEM_CONTEXT` is `true` (default `false`). `{{ keychain.* }}` templates are left for
-  the worker separately (`build_tool_command`, `orchestrate-core/src/commands.rs`,
-  `src/config/app.rs`). A
-  pipeline's `input`, `command`, `set`, and `spec` are passed to the worker unrendered. Before
-  rendering, the worker decides from the command input whether an upstream reference needs its full payload,
-  and resolves it when it does; a reference that fails to resolve is left as the summary (noetl/worker
-  `src/executor/command.rs`).
-- There is no `resolve` tool kind. To load a stored result explicitly, use a `kind: artifact` step with
-  `action: get` and `input.result_ref`, for example `result_ref: "{{ search._ref }}"`. The server rejects
-  `resolve`, `result_fetch`, and `provider` as unknown tool kinds when a playbook is registered
-  (`src/services/catalog.rs`, `orchestrate-core/src/playbook.rs`). See the
-  [Artifact Tool](../reference/tools/artifact_tool.md) reference.
+A result larger than the worker's inline budget can be stored by reference. By default
+(`NOETL_REFS_IN_STATE=true`), the server keeps a bounded summary of such a result in execution state and can
+add the locator accessors `_ref`, `_store`, and `_uri` to it (`with_ref_accessors`,
+`src/handlers/events.rs`, `src/config/app.rs`). When the accessor is present, read it as `{{ search._ref }}`,
+where `search` is the name of the producing step.
 
-### Parallel writes
+The orchestrator renders step-level and arc-level `set`, `when`, and loop `in:` against that summary, not
+the stored payload. The server does not enforce the `_ref` naming rule from the specification below.
 
-Because `set` writes into one flat context, and step-level `set` values are folded latest-wins by
-completion order, two parallel branches, or a step that completes again on a later pass, can `set` the same
-bare key, and the completion applied last wins among step-level `set` values. Policy `set` values from
-pipelines are re-applied on every pass, as described above. The platform does not merge these writes.
+To load a stored result explicitly, use a `kind: artifact` step:
+
+```yaml
+- step: load_full_result
+  tool:
+    kind: artifact
+    action: get
+    input:
+      result_ref: "{{ search._ref }}"
+```
+
+There is no `resolve` tool kind. The server rejects `resolve`, `result_fetch`, and `provider` as unknown
+tool kinds when a playbook is registered (`src/services/catalog.rs`, `orchestrate-core/src/playbook.rs`).
+See the [Artifact Tool](../reference/tools/artifact_tool.md) reference and
+[Reference-only event results on the Rust
+platform](./reference-only-event-results-prd.md#reference-only-event-results-on-the-rust-platform).
 
 ## Python-era DSL assignment and reference specification
 
