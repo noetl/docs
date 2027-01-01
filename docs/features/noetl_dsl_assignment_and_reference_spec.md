@@ -51,8 +51,10 @@ If a step-level or arc-level `set` template fails to render, the orchestrator lo
 unrendered value.
 
 **Tool pipelines.** An item's `set` is applied after the item runs and updates only the pipeline's running
-context. Policy rules can also update that running context conditionally. Use the step's own `set` to
-publish values to later steps.
+context. A policy rule's `then.set` updates that context too, and can also affect later steps: on each pass,
+if a completed step's result data has a top-level `_context_updates` map, the orchestrator applies that map
+to the execution context after the step-level `set` values (noetl/tools `src/tools/task_sequence.rs`;
+`orchestrate-core/src/orchestrator.rs`).
 
 ### Inputs and `output`
 
