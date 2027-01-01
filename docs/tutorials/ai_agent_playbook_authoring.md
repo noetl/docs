@@ -169,14 +169,21 @@ Docs and agents routinely conflate these. They are genuinely different:
 `artifact` `container` `nats` `mcp` `subscription`
 
 **2. What the server admits at validation**
-(`orchestrate-core/src/playbook.rs::ToolKind`, server v4.0.0) — the worker list,
-plus `workbook` and `wasm`, and `mcp` / `agent` only when their flags are the
+(`orchestrate-core/src/playbook.rs::ToolKind`, server v4.0.0) — the worker list
+except `provider` and `result_fetch`, which are not server tool kinds and are
+rejected as unknown at registration (`validate_tool_kinds`,
+`src/services/catalog.rs`), plus `workbook` and `wasm`, and `mcp` / `agent` only when their flags are the
 exact string `true` (both off by default). From server v4.10.0, `1`, `true`,
 `yes` or `on` (trimmed, any case) also opens these gates ([server#639](https://github.com/noetl/server/pull/639)). `Playbooks`, `Secrets`, `Iterator`,
 `Gcs`, `Gateway`, and `SnowflakeTransfer` are still enum variants, but server
 v4.0.0 **rejects** them at registration. The hints are `kind: playbook`, a
 `keychain:` entry, `loop:` on the step, no direct replacement, `kind: http`,
 and `kind: transfer`. See the [tools overview](/docs/reference/tools/).
+
+To load a stored result explicitly, a playbook uses `kind: artifact` with
+`action: get` and `input.result_ref`; the artifact tool delegates to the
+`result_fetch` implementation (noetl/tools `src/tools/artifact.rs`). See the
+[artifact tool](/docs/reference/tools/artifact_tool).
 
 **3. Capability tokens for `executor.requires.tools`**
 (`RuntimeCapabilities::local()`) — a third, smaller list:
