@@ -1,5 +1,93 @@
 # Secret Manager Authentication Provider
 
+:::caution[Python-era design]
+The sections from [Python-era Secret Manager authentication provider](#python-era-secret-manager-authentication-provider)
+to the end of the page describe the Python implementation (`provider: secret_manager` in a step's
+`auth` block), which noetl/noetl removed in `25bef859` (2026-08-30). [Secret Manager authentication
+on the Rust platform](#secret-manager-authentication-on-the-rust-platform) describes how the current
+platform reads secrets from a secret manager.
+:::
+
+## Secret Manager authentication on the Rust platform
+
+Checked on 2027-01-02 against noetl/server v4.11.10 (`209d6b1d`), noetl/worker v7.1.1 (`a46e2fe8`,
+which pins noetl-tools 6.6.0), noetl/tools v6.7.0 (`8e1fbe8b`), and noetl/cli v9.28.0 (`50dec57`).
+File paths below are in noetl/server unless another repository is named.
+
+The string `secret_manager` does not appear in the Rust source of noetl/server v4.11.10,
+noetl/worker v7.1.1, or noetl/tools v6.7.0. A playbook reads a secret from a secret manager through a
+root `keychain:` entry, and refers to the resolved value as `{{ keychain.<alias>.<field> }}`.
+
+### Provider-backed keychain entries
+
+- A root `keychain:` entry (`orchestrate-core/src/playbook.rs`, `KeychainDef`) can name a
+  `provider`. `build_secret_provider` (`src/secrets/mod.rs`) accepts `gcp` (Google Secret
+  Manager), `gcp_iam`, `k8s`, `vault`, `aws`, `aws_sts`, `azure`, and `azure_oauth`, plus the
+  aliases `gcp_iamcredentials`, `kubernetes`, `aws_sm`, `aws_iam`, `azure_kv`, and `azure_aad`.
+  Any other provider id is an error.
+- With a `map`, each map value is a secret-path template rendered against the execution's workload.
+  The entry resolves to the object `{ <key>: <secret value>, ... }`, so
+  `map: { api_key: projects/123/secrets/openai-api-key/versions/1 }` on the entry `openai` is read
+  as `{{ keychain.openai.api_key }}` (`resolve_keychain_entry_with_meta`, `src/secrets/resolver.rs`).
+- An entry with no `provider:` but a `credential:` reference renders that reference against the
+  workload and returns the stored credential of that name from `noetl.credential`
+  (`resolve_via_provider`, `src/services/credential.rs`).
+
+### How a reference is resolved
+
+1. The orchestrator leaves a template string that references `keychain` unrendered in the command it
+   issues (`render_value_deferring_keychain`, `orchestrate-core/src/template.rs`).
+2. Before dispatch, the worker collects the `keychain.<alias>` references in the command input and
+   asks the server for each alias with `GET /api/credentials/{alias}?include_data=true&execution_id=...`
+   (`inject_keychain_namespace`, noetl/worker `src/executor/keychain_namespace.rs`;
+   `get_credential`, noetl/worker `src/client/control_plane.rs`). This is skipped for the
+   orchestrate drive command (noetl/worker `src/executor/command.rs`).
+3. The server first looks for a stored credential with that name. Only when none exists, and the
+   request carries an `execution_id`, does it look up the `keychain:` entry of that name in the
+   execution's playbook (`CredentialService::get` and `try_resolve_keychain`,
+   `src/services/credential.rs`).
+4. Just before the tool runs, the worker substitutes each plain `{{ keychain.<alias>.<field> }}`
+   expression in the tool config (`render_keychain_in_config`, noetl/worker
+   `src/executor/keychain_namespace.rs`).
+
+### Caching
+
+A provider-resolved entry is cached in `noetl.keychain` under the scope `local`, keyed by
+`{alias}:{catalog_id}:{execution_id}`, and the cached value is envelope-encrypted
+(`src/services/credential.rs`, `src/services/keychain.rs`, `src/db/queries/keychain.rs`). The
+default cache TTL is 600 seconds (`KEYCHAIN_CACHE_TTL_SECS`). A later request for the same alias in
+the same execution is served from that cache while it is valid.
+
+### Google Secret Manager (`provider: gcp`)
+
+`GcpSecretManager` (`src/secrets/gcp.rs`) calls the Secret Manager REST `:access` endpoint and
+base64-decodes `payload.data`. It authenticates with a token from the GCE/GKE metadata server; it
+does not read service-account key material from the environment. A path that starts with
+`projects/` is used as written, and `/versions/latest` is appended when the path pins no version.
+Any other name is read as a secret id in the project from `GOOGLE_CLOUD_PROJECT` or `GCP_PROJECT`.
+
+### Tool `auth:` and `gcp_adc`
+
+noetl/tools `AuthConfig` (`src/registry.rs`) has the types `bearer`, `basic`, `api_key`,
+`gcp_adc`, and `none`. `gcp_adc` gets a Google access token through Application Default
+Credentials (`src/auth/resolver.rs`, `src/auth/gcp.rs`). A bearer, basic, or API key `auth` block
+names a credential with `credential:`; the worker fetches that alias through the same
+`GET /api/credentials/{alias}` call when the execution context does not already hold it
+(noetl/worker `src/executor/auth_alias.rs`).
+
+### Local CLI
+
+`noetl run -r local` resolves a root `keychain:` entry with `provider: gcp` from Google Secret
+Manager using Application Default Credentials, and keeps the value in memory for the run. The other
+providers are not available in local mode (noetl/cli `docs/keychain.md`).
+
+## Python-era Secret Manager authentication provider
+
+Every section from here to the end of the page is the original document written for the Python-era
+platform, which was removed in noetl/noetl `25bef859` (2026-08-30).
+
+# Secret Manager Authentication Provider
+
 :::caution[Partly historical]
 The architecture and test sections below describe the Python implementation
 (`noetl/tools/shared/auth/resolver.py`, `provider: secret_manager` in a step's `auth`
