@@ -1,5 +1,105 @@
 # NoETL DSL Assignment and Reference Specification
 
+:::caution[Python-era specification]
+The sections from [Python-era DSL assignment and reference specification](#python-era-dsl-assignment-and-reference-specification)
+to the end of the page are a development reference written for the Python-era platform, which noetl/noetl
+removed in `25bef859` (2026-08-30). [DSL assignment and references on the Rust
+platform](#dsl-assignment-and-references-on-the-rust-platform) describes the current behavior.
+:::
+
+## DSL assignment and references on the Rust platform
+
+Checked on 2027-01-01 against noetl/server v4.11.10 (`209d6b1d`), noetl/worker v7.1.1 (`a46e2fe8`), and
+noetl/tools v6.6.0 (`293bdd18`, pinned by worker v7.1.1) and v6.7.0 (`8e1fbe8b`). File paths below are in
+noetl/server unless another repository is named. This section covers distributed execution on the server
+and worker. PostgreSQL `noetl.event` is the authoritative event store.
+
+The orchestrator, `orchestrate-core`, renders step-level and arc-level `set`.
+
+### Where `set` is read
+
+- A step can have `set`, and so can a router arc (`next.arcs[]`). Both take a map of assignment keys to
+  values (`orchestrate-core/src/playbook.rs`).
+- A step's `spec` has no `set` key; `spec.set` is ignored (`orchestrate-core/src/parse.rs`,
+  `STEP_SPEC_KEYS`).
+- A step whose `tool` is a list runs as a `task_sequence` in noetl/tools. Its items can carry `set`, and
+  an item's `spec.policy.rules` can carry `then.set` (noetl/tools `src/tools/task_sequence.rs`).
+
+### Scopes
+
+The orchestrator does not keep separate stores for `ctx`, `step`, and `iter`. For step-level and arc-level
+`set`, it strips a leading `ctx.`, `iter.`, or `step.` and writes the remaining name into one flat execution
+context (`apply_set_mutations`, `orchestrate-core/src/state.rs`). So `ctx.page`, `iter.page`, and
+`step.page` all write the same variable, `page`.
+
+Inside a tool pipeline, `task_sequence` writes a dotted key as a nested object in the pipeline's running
+context (`set_nested_var`, noetl/tools `src/tools/task_sequence.rs`).
+
+### When `set` runs
+
+**Step level.** For a plain step that has completed, the orchestrator renders its `set` against the
+completion context, with the step's result exposed as `output`, before it evaluates the step's `next`
+arcs. The rendered values are recorded as a `ctx.updated` event, and rebuilding the context keeps the
+latest value for each variable (`orchestrate-core/src/orchestrator.rs`, `orchestrate-core/src/state.rs`).
+
+**Arc level.** When the orchestrator follows a selected router arc, it renders that arc's `set` and applies
+it to the context it builds for the transition (`orchestrate-core/src/orchestrator.rs`). Arc `set` is not
+recorded as a `ctx.updated` event, so use step-level `set` for values that later steps need. The
+orchestrator does not add the `output` alias when it renders arc `set`.
+
+If a step-level or arc-level `set` template fails to render, the orchestrator logs a warning and uses the
+unrendered value.
+
+**Tool pipelines.** An item's `set` is applied after the item runs and updates only the pipeline's running
+context. A policy rule's `then.set` updates that context too, and can also affect later steps: on each pass,
+if a completed step's result data has a top-level `_context_updates` map, the orchestrator applies that map
+to the execution context after the step-level `set` values (noetl/tools `src/tools/task_sequence.rs`;
+`orchestrate-core/src/orchestrator.rs`).
+
+### Inputs and `output`
+
+- Put bindings in the tool's `input`. The tool spec accepts `input` as an alias of `args`
+  (`orchestrate-core/src/playbook.rs`). A step-level `input` is ignored, and step-level `vars` is parsed but
+  ignored (`orchestrate-core/src/parse.rs`).
+- In step-level `set` and in the arc `when` conditions of a completed step, the orchestrator binds
+  `output` from that step's result. It does not add the `output.ref` field from the specification below
+  (`output_namespace`, `orchestrate-core/src/orchestrator.rs`).
+
+### References
+
+A result larger than the worker's inline budget can be stored by reference. By default
+(`NOETL_REFS_IN_STATE=true`), the server keeps a bounded summary of such a result in execution state and can
+add the locator accessors `_ref`, `_store`, and `_uri` to it (`with_ref_accessors`,
+`src/handlers/events.rs`, `src/config/app.rs`). When the accessor is present, read it as `{{ search._ref }}`,
+where `search` is the name of the producing step.
+
+The orchestrator renders step-level and arc-level `set`, `when`, and loop `in:` against that summary, not
+the stored payload. The server does not enforce the `_ref` naming rule from the specification below.
+
+To load a stored result explicitly, use a `kind: artifact` step:
+
+```yaml
+- step: load_full_result
+  tool:
+    kind: artifact
+    action: get
+    input:
+      result_ref: "{{ search._ref }}"
+```
+
+There is no `resolve` tool kind. The server rejects `resolve`, `result_fetch`, and `provider` as unknown
+tool kinds when a playbook is registered (`src/services/catalog.rs`, `orchestrate-core/src/playbook.rs`).
+See the [Artifact Tool](../reference/tools/artifact_tool.md) reference and
+[Reference-only event results on the Rust
+platform](./reference-only-event-results-prd.md#reference-only-event-results-on-the-rust-platform).
+
+## Python-era DSL assignment and reference specification
+
+Every section from here to the end of the page is the original specification written for the Python-era
+platform, which was removed in noetl/noetl `25bef859` (2026-08-30).
+
+# NoETL DSL Assignment and Reference Specification
+
 Version: March 2026  
 Status: Development Reference for Assignment, Scope, and Reference Handling
 
