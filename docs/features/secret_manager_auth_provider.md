@@ -5,7 +5,8 @@ The sections from [Python-era Secret Manager authentication provider](#python-er
 to the end of the page describe the Python implementation (`provider: secret_manager` in a step's
 `auth` block), which noetl/noetl removed in `25bef859` (2026-08-30). [Secret Manager authentication
 on the Rust platform](#secret-manager-authentication-on-the-rust-platform) describes how the current
-platform reads secrets from a secret manager.
+platform reads secrets from a secret manager. The retained body also
+includes a later note and a migration example that describe the Rust server.
 :::
 
 ## Secret Manager authentication on the Rust platform
@@ -15,8 +16,8 @@ which pins noetl-tools 6.6.0), noetl/tools v6.7.0 (`8e1fbe8b`), and noetl/cli v9
 File paths below are in noetl/server unless another repository is named.
 
 The string `secret_manager` does not appear in the Rust source of noetl/server v4.11.10,
-noetl/worker v7.1.1, or noetl/tools v6.7.0. A playbook reads a secret from a secret manager through a
-root `keychain:` entry, and refers to the resolved value as `{{ keychain.<alias>.<field> }}`.
+noetl/worker v7.1.1, or noetl/tools v6.7.0. A playbook can read a secret from a secret manager through a
+root `keychain:` entry, and refer to the resolved value as `{{ keychain.<alias>.<field> }}`.
 
 ### Provider-backed keychain entries
 
@@ -66,14 +67,11 @@ does not read service-account key material from the environment. A path that sta
 `projects/` is used as written, and `/versions/latest` is appended when the path pins no version.
 Any other name is read as a secret id in the project from `GOOGLE_CLOUD_PROJECT` or `GCP_PROJECT`.
 
-### Tool `auth:` and `gcp_adc`
+### Tool `auth:` types
 
 noetl/tools `AuthConfig` (`src/registry.rs`) has the types `bearer`, `basic`, `api_key`,
 `gcp_adc`, and `none`. `gcp_adc` gets a Google access token through Application Default
-Credentials (`src/auth/resolver.rs`, `src/auth/gcp.rs`). A bearer, basic, or API key `auth` block
-names a credential with `credential:`; the worker fetches that alias through the same
-`GET /api/credentials/{alias}` call when the execution context does not already hold it
-(noetl/worker `src/executor/auth_alias.rs`).
+Credentials (`src/auth/resolver.rs`, `src/auth/gcp.rs`).
 
 ### Local CLI
 
@@ -83,8 +81,9 @@ providers are not available in local mode (noetl/cli `docs/keychain.md`).
 
 ## Python-era Secret Manager authentication provider
 
-Every section from here to the end of the page is the original document written for the Python-era
-platform, which was removed in noetl/noetl `25bef859` (2026-08-30).
+Every section from here to the end of the page is the original document, kept unchanged. It was
+written for the Python-era platform, which was removed in noetl/noetl `25bef859` (2026-08-30); its
+later note and the migration example describe the Rust server.
 
 # Secret Manager Authentication Provider
 
